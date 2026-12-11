@@ -19,12 +19,12 @@ func setupTestStore(t *testing.T) *Store {
 
 	// Seed JSON files (minimal valid content).
 	seeds := map[string]string{
-		"daily.json":                `{"entries":[]}`,
-		"monthly.json":              `{"months":[]}`,
-		"future.json":               `{"items":[]}`,
-		"collections.json":          `{"collections":[{"name":"Birthdays","description":"Family and friends birthdays","file":"collections/birthdays.json","created":"2026-01-01T00:00:00Z"}]}`,
+		"daily.json":                 `{"entries":[]}`,
+		"monthly.json":               `{"months":[]}`,
+		"future.json":                `{"items":[]}`,
+		"collections.json":           `{"collections":[{"name":"Birthdays","description":"Family and friends birthdays","file":"collections/birthdays.json","created":"2026-01-01T00:00:00Z"}]}`,
 		"collections/birthdays.json": `{"name":"Birthdays","entries":[]}`,
-		"config.json":               `{"obsidian_export_path":"/tmp/test-obsidian","auto_export_on_commit":false,"stale_threshold_days":5,"nag_threshold_migrations":3,"daily_log_time":"06:00","timezone":"America/Los_Angeles"}`,
+		"config.json":                `{"obsidian_export_path":"/tmp/test-obsidian","auto_export_on_commit":false,"stale_threshold_days":5,"nag_threshold_migrations":3,"daily_log_time":"06:00","timezone":"America/Los_Angeles"}`,
 	}
 	for name, content := range seeds {
 		os.WriteFile(filepath.Join(dir, name), []byte(content+"\n"), 0644)

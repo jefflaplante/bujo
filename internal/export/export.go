@@ -46,6 +46,109 @@ func (e *Exporter) ExportAll() error {
 	if err := e.ExportCollections(); err != nil {
 		return fmt.Errorf("collections export: %w", err)
 	}
+
+	// Shortcut symlinks (TODAY/WEEK/MONTH.md) are a convenience overlay on
+	// top of the views; a refresh failure must not fail the export.
+	if err := e.refreshShortcuts(); err != nil {
+		if e.Verbose {
+			fmt.Printf("  ! shortcut refresh: %v\n", err)
+		}
+	}
+	return nil
+}
+
+// ─── Shortcut Symlinks ──────────────────────────────────────────────────────
+
+// shortcut describes one root-level symlink that always points at the
+// current view file.
+type shortcut struct {
+	name string // link path inside the vault root, e.g. "TODAY.md"
+	dest string // relative target, e.g. "Daily/2026-12-11.md"
+}
+
+// currentShortcuts computes the three shortcut links for the current date,
+// ISO week and month in the configured timezone (UTC fallback).
+func (e *Exporter) currentShortcuts() ([]shortcut, error) {
+	var loc *time.Location
+	cfg, err := e.Store.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("loading config: %w", err)
+	}
+	if cfg.Timezone != "" {
+		if l, err := time.LoadLocation(cfg.Timezone); err == nil {
+			loc = l
+		}
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	now := time.Now().In(loc)
+	y, w := now.ISOWeek()
+	return []shortcut{
+		{name: "TODAY.md", dest: filepath.Join("Daily", now.Format("2006-01-02")+".md")},
+		{name: "WEEK.md", dest: filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w))},
+		{name: "MONTH.md", dest: filepath.Join("Monthly", now.Format("2006-01")+".md")},
+	}, nil
+}
+
+// refreshShortcuts maintains TODAY.md / WEEK.md / MONTH.md in the vault root
+// so they always resolve to the current day/week/month view files.
+//
+// Rules per shortcut:
+//   - target file missing: leave any existing link untouched (no dangling
+//     links, no deletions) — not an error
+//   - already a symlink to the correct target: no-op
+//   - regular file or directory at the link path: skip (never clobber real
+//     files) — not an error
+//   - otherwise (stale symlink or missing link): (re)create with a relative
+//     target
+func (e *Exporter) refreshShortcuts() error {
+	shortcuts, err := e.currentShortcuts()
+	if err != nil {
+		return err
+	}
+
+	for _, sc := range shortcuts {
+		linkPath := filepath.Join(e.OutDir, sc.name)
+		fi, err := os.Lstat(linkPath)
+
+		switch {
+		case err == nil && fi.Mode()&os.ModeSymlink != 0:
+			// Existing symlink: recreate only if it points elsewhere and
+			// the new target actually exists (else leave untouched).
+			if cur, err := os.Readlink(linkPath); err == nil && cur == sc.dest {
+				continue // already correct, no-op
+			}
+			if _, err := os.Stat(filepath.Join(e.OutDir, sc.dest)); err != nil {
+				continue // target missing: keep the existing link as-is
+			}
+			if err := os.Remove(linkPath); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("removing stale symlink %s: %w", sc.name, err)
+			}
+			if err := os.Symlink(sc.dest, linkPath); err != nil {
+				return fmt.Errorf("creating symlink %s -> %s: %w", sc.name, sc.dest, err)
+			}
+			if e.Verbose {
+				fmt.Printf("  → %s -> %s\n", sc.name, sc.dest)
+			}
+		case err == nil:
+			// Regular file or directory: never clobber real files.
+			continue
+		case os.IsNotExist(err):
+			// No link yet: create only if the target file exists.
+			if _, err := os.Stat(filepath.Join(e.OutDir, sc.dest)); err != nil {
+				continue // target missing: skip silently
+			}
+			if err := os.Symlink(sc.dest, linkPath); err != nil {
+				return fmt.Errorf("creating symlink %s -> %s: %w", sc.name, sc.dest, err)
+			}
+			if e.Verbose {
+				fmt.Printf("  → %s -> %s\n", sc.name, sc.dest)
+			}
+		default:
+			return fmt.Errorf("lstat %s: %w", sc.name, err)
+		}
+	}
 	return nil
 }
 

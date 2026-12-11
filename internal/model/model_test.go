@@ -43,13 +43,13 @@ func TestDailyLogRoundTrip(t *testing.T) {
 	orig := DailyLog{
 		Entries: []Entry{
 			{
-				ID:       "e1",
-				Date:     "2026-03-01",
-				Type:     TypeTask,
-				Text:     "Write model tests",
-				Status:   StatusCompleted,
-				Priority: true,
-				Created:  ts,
+				ID:        "e1",
+				Date:      "2026-03-01",
+				Type:      TypeTask,
+				Text:      "Write model tests",
+				Status:    StatusCompleted,
+				Priority:  true,
+				Created:   ts,
 				Completed: done,
 				Migrations: []Migration{
 					{From: "2026-02-28", To: "2026-03-01", At: ts},

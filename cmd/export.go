@@ -21,7 +21,11 @@ Creates the following directory structure:
   Monthly/YYYY-MM.md        — monthly log with goals + stats
   Yearly/YYYY.md            — yearly overview
   Future Log.md             — future log grouped by month
-  Collections/<name>.md     — one file per collection`,
+  Collections/<name>.md     — one file per collection
+
+Also maintains root shortcut symlinks: TODAY.md, WEEK.md, and MONTH.md
+always point at the current day/week/month files (stale links are
+re-pointed; real files are never replaced; no dangling links are created).`,
 	Example: `  bujo export
   bujo export --target /tmp/obsidian-test
   bujo export --verbose`,

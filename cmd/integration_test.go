@@ -699,4 +699,3 @@ func TestIntegration_FullLifecycle(t *testing.T) {
 		t.Error("search for 'milk' should find 'Buy milk'")
 	}
 }
-

@@ -189,6 +189,12 @@ bujo export --scope daily
 bujo export --dry-run
 ```
 
+Each export maintains three shortcut symlinks in the vault root —
+`TODAY.md`, `WEEK.md`, and `MONTH.md` — pointing at the current day,
+ISO week, and month files, so Obsidian links never go stale. Existing
+regular files are never replaced, and no dangling links are created
+when a target file doesn't exist yet.
+
 ## Data Directory
 
 Default: `~/.bujo/` (override with `--dir` flag or `BUJO_DIR` env var).

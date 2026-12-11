@@ -36,7 +36,7 @@ type Migration struct {
 // Entry is a single daily log item (task, event, or note).
 type Entry struct {
 	ID         string      `json:"id"`
-	Date       string      `json:"date"`           // YYYY-MM-DD
+	Date       string      `json:"date"` // YYYY-MM-DD
 	Type       EntryType   `json:"type"`
 	Text       string      `json:"text"`
 	Time       string      `json:"time,omitempty"` // HH:MM for events
@@ -99,8 +99,8 @@ type MonthlyFile struct {
 type FutureEntry struct {
 	ID                string      `json:"id"`
 	Text              string      `json:"text"`
-	TargetMonth       string      `json:"target_month,omitempty"`       // YYYY-MM
-	TargetDate        string      `json:"target_date,omitempty"`        // YYYY-MM-DD
+	TargetMonth       string      `json:"target_month,omitempty"` // YYYY-MM
+	TargetDate        string      `json:"target_date,omitempty"`  // YYYY-MM-DD
 	Priority          bool        `json:"priority"`
 	Status            EntryStatus `json:"status"`
 	Created           time.Time   `json:"created"`

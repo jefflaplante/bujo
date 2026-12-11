@@ -1,11 +1,13 @@
 package export
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jefflaplante/bujo/internal/model"
 	"github.com/jefflaplante/bujo/internal/store"
@@ -20,12 +22,12 @@ func setupExportTest(t *testing.T) (*store.Store, string) {
 	os.MkdirAll(filepath.Join(bujoDir, "collections"), 0755)
 
 	seeds := map[string]string{
-		"daily.json":                `{"entries":[]}`,
-		"monthly.json":              `{"months":[]}`,
-		"future.json":               `{"items":[]}`,
-		"collections.json":          `{"collections":[{"name":"Birthdays","description":"Family and friends birthdays","file":"collections/birthdays.json","created":"2026-01-01T00:00:00Z"}]}`,
+		"daily.json":                 `{"entries":[]}`,
+		"monthly.json":               `{"months":[]}`,
+		"future.json":                `{"items":[]}`,
+		"collections.json":           `{"collections":[{"name":"Birthdays","description":"Family and friends birthdays","file":"collections/birthdays.json","created":"2026-01-01T00:00:00Z"}]}`,
 		"collections/birthdays.json": `{"name":"Birthdays","entries":[{"name":"Alice","date":"Jun 15"}]}`,
-		"config.json":               `{"obsidian_export_path":"` + exportDir + `","auto_export_on_commit":false,"stale_threshold_days":5,"nag_threshold_migrations":3,"daily_log_time":"06:00","timezone":"America/Los_Angeles"}`,
+		"config.json":                `{"obsidian_export_path":"` + exportDir + `","auto_export_on_commit":false,"stale_threshold_days":5,"nag_threshold_migrations":3,"daily_log_time":"06:00","timezone":"America/Los_Angeles"}`,
 	}
 	for name, content := range seeds {
 		os.WriteFile(filepath.Join(bujoDir, name), []byte(content+"\n"), 0644)
@@ -327,4 +329,206 @@ func CompleteEntry_ForTest(t *testing.T, s *store.Store, text string) {
 		}
 	}
 	t.Fatalf("entry %q not found", text)
+}
+
+// ─── Shortcut symlink tests (bd-9ut3) ──────────────────────────────────────
+
+// readSymlink asserts path is a symlink and returns its target.
+func readSymlink(t *testing.T, path string) string {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("Lstat %s: %v", path, err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("%s is not a symlink (mode %s)", path, fi.Mode())
+	}
+	dest, err := os.Readlink(path)
+	if err != nil {
+		t.Fatalf("Readlink %s: %v", path, err)
+	}
+	return dest
+}
+
+// shortcutTargets computes expected TODAY/WEEK/MONTH link targets in the
+// configured timezone, the same way refreshShortcuts does.
+func shortcutTargets(t *testing.T, s *store.Store) (today, week, month string) {
+	t.Helper()
+	cfg, err := s.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	loc, err := time.LoadLocation(cfg.Timezone)
+	if err != nil || loc == nil {
+		loc = time.UTC
+	}
+	now := time.Now().In(loc)
+	y, w := now.ISOWeek()
+	today = filepath.Join("Daily", now.Format("2006-01-02")+".md")
+	week = filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w))
+	month = filepath.Join("Monthly", now.Format("2006-01")+".md")
+	return today, week, month
+}
+
+// TestShortcutsCreatedAfterExportAll: with an entry dated today, ExportAll
+// leaves TODAY.md as a symlink resolving to Daily/<today>.md (WEEK/MONTH
+// re-point too since the same entry seeds week/month files).
+func TestShortcutsCreatedAfterExportAll(t *testing.T) {
+	s, exportDir := setupExportTest(t)
+
+	now := time.Now()
+	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+
+	e := New(s, exportDir)
+	if err := e.ExportAll(); err != nil {
+		t.Fatalf("ExportAll: %v", err)
+	}
+
+	todayT, weekT, monthT := shortcutTargets(t, s)
+	for name, want := range map[string]string{"TODAY.md": todayT, "WEEK.md": weekT, "MONTH.md": monthT} {
+		got := readSymlink(t, filepath.Join(exportDir, name))
+		if got != want {
+			t.Errorf("%s -> %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestShortcutsRepointStaleLinks: pre-create stale WEEK.md and MONTH.md
+// symlinks; ExportAll re-points them at the current week/month files.
+func TestShortcutsRepointStaleLinks(t *testing.T) {
+	s, exportDir := setupExportTest(t)
+
+	now := time.Now()
+	s.AddEntry(model.TypeTask, "Seeding task", now.Format("2006-01-02"), "", false, nil)
+
+	e := New(s, exportDir)
+	if err := e.ExportWeeklyRollups(); err != nil {
+		t.Fatalf("ExportWeeklyRollups: %v", err)
+	}
+	if err := e.ExportMonthlyLogs(); err != nil {
+		t.Fatalf("ExportMonthlyLogs: %v", err)
+	}
+
+	// Stale links pointing at old files, mirroring the live vault.
+	if err := os.Symlink("Weekly/2026-W01.md", filepath.Join(exportDir, "WEEK.md")); err != nil {
+		t.Fatalf("seed stale WEEK.md: %v", err)
+	}
+	if err := os.Symlink("Monthly/2026-01.md", filepath.Join(exportDir, "MONTH.md")); err != nil {
+		t.Fatalf("seed stale MONTH.md: %v{", err)
+	}
+
+	if err := e.ExportAll(); err != nil {
+		t.Fatalf("ExportAll: %v", err)
+	}
+
+	_, weekT, monthT := shortcutTargets(t, s)
+	if got := readSymlink(t, filepath.Join(exportDir, "WEEK.md")); got != weekT {
+		t.Errorf("WEEK.md -> %q, want %q", got, weekT)
+	}
+	if got := readSymlink(t, filepath.Join(exportDir, "MONTH.md")); got != monthT {
+		t.Errorf("MONTH.md -> %q, want %q", got, monthT)
+	}
+}
+
+// TestShortcutsMissingTargetLeavesStaleLink: with no entries this month,
+// a stale MONTH.md symlink is left untouched and ExportAll still succeeds.
+func TestShortcutsMissingTargetLeavesStaleLink(t *testing.T) {
+	s, exportDir := setupExportTest(t)
+
+	// Entry in the past only; nothing for the current month.
+	s.AddEntry(model.TypeTask, "Old task", "2026-03-28", "", false, nil)
+
+	if err := os.Symlink("Monthly/1999-01.md", filepath.Join(exportDir, "MONTH.md")); err != nil {
+		t.Fatalf("seed stale MONTH.md: %v", err)
+	}
+
+	e := New(s, exportDir)
+	if err := e.ExportAll(); err != nil {
+		t.Fatalf("ExportAll should not fail on shortcut refresh: %v", err)
+	}
+
+	if got := readSymlink(t, filepath.Join(exportDir, "MONTH.md")); got != "Monthly/1999-01.md" {
+		t.Errorf("stale MONTH.md was touched: -> %q, want Monthly/1999-01.md", got)
+	}
+	// No dangling TODAY.md may be created.
+	if _, err := os.Lstat(filepath.Join(exportDir, "TODAY.md")); !os.IsNotExist(err) {
+		t.Errorf("TODAY.md should not exist when no daily target exists; lstat err: %v", err)
+	}
+}
+
+// TestShortcutsRegularFileUntouched: a regular file at the TODAY.md path is
+// never clobbered, and ExportAll still succeeds.
+func TestShortcutsRegularFileUntouched(t *testing.T) {
+	s, exportDir := setupExportTest(t)
+
+	now := time.Now()
+	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+
+	if err := os.WriteFile(filepath.Join(exportDir, "TODAY.md"), []byte("jeff's real note\n"), 0644); err != nil {
+		t.Fatalf("seed regular TODAY.md: %v", err)
+	}
+
+	e := New(s, exportDir)
+	if err := e.ExportAll(); err != nil {
+		t.Fatalf("ExportAll should not fail when a shortcut path is a regular file: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(exportDir, "TODAY.md"))
+	if err != nil {
+		t.Fatalf("regular TODAY.md missing: %v", err)
+	}
+	if string(data) != "jeff's real note\n" {
+		t.Errorf("regular file TODAY.md was clobbered: %q", string(data))
+	}
+	fi, err := os.Lstat(filepath.Join(exportDir, "TODAY.md"))
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Errorf("regular TODAY.md was replaced (mode %v, err %v)", fi.Mode(), err)
+	}
+}
+
+// TestShortcutsIdempotent: running export twice leaves correct symlinks and
+// does not error.
+func TestShortcutsIdempotent(t *testing.T) {
+	s, exportDir := setupExportTest(t)
+
+	now := time.Now()
+	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+
+	e := New(s, exportDir)
+	for i := 0; i < 2; i++ {
+		if err := e.ExportAll(); err != nil {
+			t.Fatalf("ExportAll run %d: %v", i+1, err)
+		}
+	}
+
+	todayT, weekT, monthT := shortcutTargets(t, s)
+	for name, want := range map[string]string{"TODAY.md": todayT, "WEEK.md": weekT, "MONTH.md": monthT} {
+		got := readSymlink(t, filepath.Join(exportDir, name))
+		if got != want {
+			t.Errorf("%s -> %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestShortcutsInvalidTimezoneNoError: an invalid timezone string must not
+// fail the export.
+func TestShortcutsInvalidTimezoneNoError(t *testing.T) {
+	s, exportDir := setupExportTest(t)
+
+	cfg, err := s.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	cfg.Timezone = "Not/AZone"
+	if err := s.SaveConfig(cfg); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+
+	now := time.Now()
+	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+
+	e := New(s, exportDir)
+	if err := e.ExportAll(); err != nil {
+		t.Fatalf("ExportAll with invalid timezone: %v", err)
+	}
 }
