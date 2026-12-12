@@ -370,14 +370,31 @@ func shortcutTargets(t *testing.T, s *store.Store) (today, week, month string) {
 	return today, week, month
 }
 
+// tzToday returns today's date string in the store's configured timezone —
+// the same clock refreshShortcuts uses. Seeding entries with time.Now()'s
+// raw UTC date is time-of-day flaky: 08:00-24:00Z the UTC and LA dates
+// disagree, the entry lands on a different day than the TODAY.md target,
+// and the shortcut tests fail.
+func tzToday(t *testing.T, s *store.Store) string {
+	t.Helper()
+	cfg, err := s.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	loc, err := time.LoadLocation(cfg.Timezone)
+	if err != nil || loc == nil {
+		loc = time.UTC
+	}
+	return time.Now().In(loc).Format("2006-01-02")
+}
+
 // TestShortcutsCreatedAfterExportAll: with an entry dated today, ExportAll
 // leaves TODAY.md as a symlink resolving to Daily/<today>.md (WEEK/MONTH
 // re-point too since the same entry seeds week/month files).
 func TestShortcutsCreatedAfterExportAll(t *testing.T) {
 	s, exportDir := setupExportTest(t)
 
-	now := time.Now()
-	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
 
 	e := New(s, exportDir)
 	if err := e.ExportAll(); err != nil {
@@ -398,8 +415,7 @@ func TestShortcutsCreatedAfterExportAll(t *testing.T) {
 func TestShortcutsRepointStaleLinks(t *testing.T) {
 	s, exportDir := setupExportTest(t)
 
-	now := time.Now()
-	s.AddEntry(model.TypeTask, "Seeding task", now.Format("2006-01-02"), "", false, nil)
+	s.AddEntry(model.TypeTask, "Seeding task", tzToday(t, s), "", false, nil)
 
 	e := New(s, exportDir)
 	if err := e.ExportWeeklyRollups(); err != nil {
@@ -461,8 +477,7 @@ func TestShortcutsMissingTargetLeavesStaleLink(t *testing.T) {
 func TestShortcutsRegularFileUntouched(t *testing.T) {
 	s, exportDir := setupExportTest(t)
 
-	now := time.Now()
-	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
 
 	if err := os.WriteFile(filepath.Join(exportDir, "TODAY.md"), []byte("jeff's real note\n"), 0644); err != nil {
 		t.Fatalf("seed regular TODAY.md: %v", err)
@@ -491,8 +506,7 @@ func TestShortcutsRegularFileUntouched(t *testing.T) {
 func TestShortcutsIdempotent(t *testing.T) {
 	s, exportDir := setupExportTest(t)
 
-	now := time.Now()
-	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
 
 	e := New(s, exportDir)
 	for i := 0; i < 2; i++ {
@@ -524,8 +538,7 @@ func TestShortcutsInvalidTimezoneNoError(t *testing.T) {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 
-	now := time.Now()
-	s.AddEntry(model.TypeTask, "Today task", now.Format("2006-01-02"), "", false, nil)
+	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
 
 	e := New(s, exportDir)
 	if err := e.ExportAll(); err != nil {
