@@ -233,8 +233,13 @@ bujo conduit view today                   # today's log as a Conduit surface sce
 Declare it in Conduit's config:
 
 ```json
-"plugins": {"entries": [{"name": "bujo", "path": "/home/me/.local/bin/bujo"}]}
+"plugins": {"entries": [{"name": "bujo", "path": "/home/me/.local/bin/bujo",
+                         "tiles": ["today", "stale"]}]}
 ```
+
+`tiles` puts the `today` and `stale` views on the rich client's home screen,
+redrawn whenever a call changes them. Swipe a task to complete it, move it to
+tomorrow or cancel it; each swipe is one bujo call, with no agent turn.
 
 `BUJO_DIR` can be passed through the entry's `env`. Dates such as "today"
 follow the journal's `timezone` setting, not the time zone Conduit runs in.
