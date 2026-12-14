@@ -47,7 +47,15 @@ var conduitManifestCmd = &cobra.Command{
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return writeJSON(conduitPlugin().Manifest())
+		// Fail the load, not every later call: Conduit then reports the
+		// plugin as not loaded with this message, and the agent (which has
+		// no shell) never gets tools that cannot work. Nothing is created
+		// here, so a mistyped BUJO_DIR is not silently a new, empty journal.
+		p := conduitPlugin()
+		if !p.Store.IsInitialized() {
+			return fmt.Errorf("no bujo journal in %s: run `bujo init --dir %s`, or point BUJO_DIR at your journal", p.Store.Dir, p.Store.Dir)
+		}
+		return writeJSON(p.Manifest())
 	},
 }
 

@@ -117,3 +117,16 @@ func TestIntegration_ConduitConcurrentCalls(t *testing.T) {
 		t.Fatalf("got %d entries after %d concurrent adds: %s", len(res.Data), n, out)
 	}
 }
+
+// An uninitialized journal fails the manifest, so Conduit reports the plugin
+// as not loaded instead of offering tools that cannot work; nothing is created.
+func TestIntegration_ConduitManifestUninitialized(t *testing.T) {
+	dir := t.TempDir() + "/journal"
+	out, stderr, code := runConduit(t, dir, "", "manifest")
+	if code == 0 || out != "" || !strings.Contains(stderr, "bujo init --dir "+dir) {
+		t.Fatalf("manifest on missing journal: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("manifest created %s (err %v)", dir, err)
+	}
+}

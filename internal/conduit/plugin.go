@@ -279,7 +279,7 @@ func tools() []toolDef {
 	}
 }
 
-const guide = `bujo is the owner's bullet journal. Use the bujo_* tools for anything about their tasks, to-dos, plans, events, notes or monthly goals; never edit ~/.bujo files directly.
+const guide = `bujo is the owner's bullet journal. Use the bujo_* tools for anything about their tasks, to-dos, plans, events, notes or monthly goals; never read or edit the journal's files directly.
 
 - Daily log: tasks (open → completed, cancelled, or migrated), events (with a time) and notes, each on a day.
 - An open task that is not done today is migrated to another day (bujo_migrate), or to the future log (future: true) when it belongs to a later month. bujo_stale finds tasks being put off; suggest finishing, cancelling or scheduling them.

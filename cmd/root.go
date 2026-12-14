@@ -26,6 +26,8 @@ Markdown by default; use --json for machine-readable output.
 
 Data directory defaults to ~/.bujo (override with --dir or BUJO_DIR env var).`,
 	PersistentPreRunE: lockJournal,
+	// Execute prints the error once; cobra would print it a second time.
+	SilenceErrors: true,
 }
 
 // unlockJournal releases the lock lockJournal took; Execute calls it.
@@ -53,7 +55,7 @@ func Execute() {
 	err := rootCmd.Execute()
 	unlockJournal()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }

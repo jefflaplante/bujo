@@ -238,6 +238,11 @@ Declare it in Conduit's config:
 
 `BUJO_DIR` can be passed through the entry's `env`. Dates such as "today"
 follow the journal's `timezone` setting, not the time zone Conduit runs in.
+Run `bujo init` first: on a directory without a journal `bujo conduit
+manifest` fails, so Conduit lists the plugin as not loaded with the reason
+(nothing is created, so a mistyped `BUJO_DIR` never starts an empty journal).
+Each command locks the journal, so Conduit's parallel calls and your own CLI
+use are safe together.
 The protocol is described in Conduit's `docs/plugins.md`.
 
 ### Skill file
