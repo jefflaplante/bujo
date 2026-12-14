@@ -248,6 +248,7 @@ manifest` fails, so Conduit lists the plugin as not loaded with the reason
 (nothing is created, so a mistyped `BUJO_DIR` never starts an empty journal).
 Each command locks the journal, so Conduit's parallel calls and your own CLI
 use are safe together.
+Tools, views, swipes, locking and the code: [docs/conduit.md](docs/conduit.md).
 The protocol is described in Conduit's `docs/plugins.md`.
 
 ### Skill file
