@@ -218,7 +218,31 @@ The data directory is a git repository. Every mutation auto-commits.
 
 ## AI Agent Integration
 
-The `skill/` directory contains a Conduit-compatible SKILL.md that maps natural language intents to CLI commands. Drop `skill/SKILL.md` into your agent's skill search path to enable BuJo management via conversational AI.
+### Conduit plugin
+
+bujo is a Conduit plugin (protocol 1). Conduit runs it once per request and
+gets typed tools (`bujo_add`, `bujo_list`, `bujo_complete`, …) instead of
+driving the CLI through a shell:
+
+```bash
+bujo conduit manifest                     # tools, views and a guide for the agent, as JSON
+echo '{"protocol":1,"args":{"text":"Water plants"}}' | bujo conduit call add
+bujo conduit view today                   # today's log as a Conduit surface scene
+```
+
+Declare it in Conduit's config:
+
+```json
+"plugins": {"entries": [{"name": "bujo", "path": "/home/me/.local/bin/bujo"}]}
+```
+
+`BUJO_DIR` can be passed through the entry's `env`. Dates such as "today"
+follow the journal's `timezone` setting, not the time zone Conduit runs in.
+The protocol is described in Conduit's `docs/plugins.md`.
+
+### Skill file
+
+The `skill/` directory contains a SKILL.md that maps natural language intents to CLI commands, for agents without plugin support. Drop `skill/SKILL.md` into the agent's skill search path.
 
 ## Global Flags
 
