@@ -218,7 +218,42 @@ The data directory is a git repository. Every mutation auto-commits.
 
 ## AI Agent Integration
 
-The `skill/` directory contains a Conduit-compatible SKILL.md that maps natural language intents to CLI commands. Drop `skill/SKILL.md` into your agent's skill search path to enable BuJo management via conversational AI.
+### Conduit plugin
+
+bujo is a Conduit plugin (protocol 1). Conduit runs it once per request and
+gets typed tools (`bujo_add`, `bujo_list`, `bujo_complete`, …) instead of
+driving the CLI through a shell:
+
+```bash
+bujo conduit manifest                     # tools, views and a guide for the agent, as JSON
+echo '{"protocol":1,"args":{"text":"Water plants"}}' | bujo conduit call add
+bujo conduit view today                   # today's log as a Conduit surface scene
+```
+
+Declare it in Conduit's config:
+
+```json
+"plugins": {"entries": [{"name": "bujo", "path": "/home/me/.local/bin/bujo",
+                         "tiles": ["today", "stale"]}]}
+```
+
+`tiles` puts the `today` and `stale` views on the rich client's home screen,
+redrawn whenever a call changes them. Swipe a task to complete it, move it to
+tomorrow or cancel it; each swipe is one bujo call, with no agent turn.
+
+`BUJO_DIR` can be passed through the entry's `env`. Dates such as "today"
+follow the journal's `timezone` setting, not the time zone Conduit runs in.
+Run `bujo init` first: on a directory without a journal `bujo conduit
+manifest` fails, so Conduit lists the plugin as not loaded with the reason
+(nothing is created, so a mistyped `BUJO_DIR` never starts an empty journal).
+Each command locks the journal, so Conduit's parallel calls and your own CLI
+use are safe together.
+Tools, views, swipes, locking and the code: [docs/conduit.md](docs/conduit.md).
+The protocol is described in Conduit's `docs/plugins.md`.
+
+### Skill file
+
+The `skill/` directory contains a SKILL.md that maps natural language intents to CLI commands, for agents without plugin support. Drop `skill/SKILL.md` into the agent's skill search path.
 
 ## Global Flags
 

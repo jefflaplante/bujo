@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/jefflaplante/bujo/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -24,12 +25,37 @@ Every mutation auto-commits to the local git repository. Output is rendered as
 Markdown by default; use --json for machine-readable output.
 
 Data directory defaults to ~/.bujo (override with --dir or BUJO_DIR env var).`,
+	PersistentPreRunE: lockJournal,
+	// Execute prints the error once; cobra would print it a second time.
+	SilenceErrors: true,
+}
+
+// unlockJournal releases the lock lockJournal took; Execute calls it.
+var unlockJournal = func() {}
+
+// lockJournal holds the data directory's lock for the whole command, so a
+// read-change-write by one bujo process (the CLI, or a Conduit tool call)
+// never interleaves with another's. Commands that do not read the journal
+// skip it.
+func lockJournal(cmd *cobra.Command, args []string) error {
+	switch cmd.Name() {
+	case "init", "version", "help", "manifest", "completion":
+		return nil
+	}
+	unlock, err := store.New(ResolveDir()).Lock()
+	if err != nil {
+		return err
+	}
+	unlockJournal = unlock
+	return nil
 }
 
 // Execute runs the root command.
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	err := rootCmd.Execute()
+	unlockJournal()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
