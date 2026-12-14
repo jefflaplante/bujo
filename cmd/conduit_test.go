@@ -82,3 +82,38 @@ func TestIntegration_ConduitProtocol(t *testing.T) {
 		t.Fatalf("view today (exit %d): %s", code, out)
 	}
 }
+
+// Conduit runs a model's parallel tool calls as parallel processes: every
+// add must land, and the journal must stay valid JSON.
+func TestIntegration_ConduitConcurrentCalls(t *testing.T) {
+	dir := initBujoDir(t)
+	const n = 8
+	errs := make(chan string, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			req := `{"protocol":1,"tool":"add","args":{"text":"Task ` + string(rune('A'+i)) + `"}}`
+			out, stderr, code := runConduit(t, dir, req, "call", "add")
+			if code != 0 || !strings.Contains(out, `"ok":true`) {
+				errs <- out + stderr
+				return
+			}
+			errs <- ""
+		}(i)
+	}
+	for i := 0; i < n; i++ {
+		if e := <-errs; e != "" {
+			t.Errorf("concurrent add failed: %s", e)
+		}
+	}
+	out, _, code := runConduit(t, dir, `{"protocol":1,"tool":"list","args":{}}`, "call", "list")
+	var res struct {
+		OK   bool
+		Data []struct{ Text string }
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !res.OK {
+		t.Fatalf("list after concurrent adds (exit %d): %s", code, out)
+	}
+	if len(res.Data) != n {
+		t.Fatalf("got %d entries after %d concurrent adds: %s", len(res.Data), n, out)
+	}
+}
