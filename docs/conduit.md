@@ -126,7 +126,7 @@ Eight views, each meant to be a tile. In ritual order:
 | `migration` | Last month's tasks that still have no mark. One line once last month is settled. |
 | `trackers` | A row of squares per tracker for the last 15 days, then a "New tracker" line. |
 | `collections` | The index of every collection as a folder row (name, description, kind, count) and a "New collection" line. Nothing else: no entry, record or mark is ever drawn on this tile. |
-| `stale` | Open tasks first logged many days ago or migrated many times. |
+| `stale` | Open tasks first logged many days ago or migrated many times, except those now sitting on a later day or month: they come back when that date arrives. The `stale` tool and `bujo stale` list them all. |
 
 A ninth view, `collection`, is a sheet (Conduit's plugins.md, Sheets), not
 a tile: the manifest marks it `"sheet": true` and it is drawn with the

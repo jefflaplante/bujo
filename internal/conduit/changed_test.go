@@ -211,6 +211,42 @@ func TestCancelFromTheStaleTile(t *testing.T) {
 	}
 }
 
+// TestStaleTileDropsATaskPutOff: a stale task moved to tomorrow or to next
+// month leaves the Stale tile, and is back on it when its day has come.
+func TestStaleTileDropsATaskPutOff(t *testing.T) {
+	f := staleFixture(t)
+	onTile := func(text string) bool {
+		_, root := f.scene(t, "stale")
+		for _, r := range rows(findList(root, "bujo-stale")) {
+			if r["title"] == text {
+				return true
+			}
+		}
+		return false
+	}
+	if !onTile("Fix the garden gate") || !onTile("Sort the photo backup") {
+		t.Fatal("the fixture's old tasks are not on the Stale tile")
+	}
+	res := f.call(t, "migrate", map[string]any{"id": f.ids["old-day"], "to": "tomorrow"})
+	if !containsStr(res.Changed, "stale") {
+		t.Fatalf("changed %v lacks stale", res.Changed)
+	}
+	f.call(t, "schedule", map[string]any{"id": f.ids["old-month"], "month": "next"})
+	if onTile("Fix the garden gate") {
+		t.Error("a task moved to tomorrow is still on the Stale tile")
+	}
+	if onTile("Sort the photo backup") {
+		t.Error("a task scheduled for next month is still on the Stale tile")
+	}
+	if !onTile("Learn the projects.alpha codebase") {
+		t.Error("a someday task left the Stale tile")
+	}
+	f.now = f.now.AddDate(0, 0, 1)
+	if !onTile("Fix the garden gate") {
+		t.Error("the task is not back on the Stale tile on its day")
+	}
+}
+
 // stripRecordIDs rewrites a records collection as one written before
 // records had ids.
 func (f *fixture) stripRecordIDs(t *testing.T, slug string) {
