@@ -649,3 +649,67 @@ func (s *Store) Stale(days, hops int) ([]StaleTask, error) {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].DaysOpen > out[j].DaysOpen })
 	return out, nil
 }
+
+// Reschedule gives a future-log entry a new target month or day (neither =
+// someday). The entry stays where it is: the future log is one page, so
+// moving a target leaves no copy behind.
+func (s *Store) Reschedule(id, month, date string) (*model.Entry, error) {
+	return s.change(id, "reschedule", func(e *model.Entry) error {
+		if e.Scope != model.ScopeFuture {
+			return fmt.Errorf("%s %s is not in the future log", e.Type, e.ID)
+		}
+		if e.Status != restingStatus(e.Type) {
+			return fmt.Errorf("cannot reschedule %s %s: it is %s", e.Type, e.ID, e.Status)
+		}
+		return s.place(e, model.ScopeFuture, date, month, "")
+	})
+}
+
+// Copies maps the id of each given entry that was migrated or scheduled to
+// the copy made from it. It looks where a copy usually lands: the entry's
+// own month and the next, the future log and the collections.
+func (s *Store) Copies(es []model.Entry) map[string]model.Entry {
+	want := map[string]bool{}
+	seen := map[string]bool{}
+	var rels []string
+	add := func(rel string) {
+		if !seen[rel] {
+			seen[rel] = true
+			rels = append(rels, rel)
+		}
+	}
+	for _, e := range es {
+		if e.Status != model.StatusMigrated && e.Status != model.StatusScheduled {
+			continue
+		}
+		want[e.ID] = true
+		month := e.Month
+		if e.Scope == model.ScopeDay && len(e.Date) >= 7 {
+			month = e.Date[:7]
+		}
+		if t, err := time.Parse("2006-01", month); err == nil {
+			add(monthFile(month))
+			add(monthFile(t.AddDate(0, 1, 0).Format("2006-01")))
+		}
+	}
+	out := map[string]model.Entry{}
+	if len(want) == 0 {
+		return out
+	}
+	add(monthFile(s.ThisMonth()))
+	add("future.json")
+	if idx, err := s.Collections(); err == nil {
+		for _, c := range idx.Collections {
+			if c.Kind == model.KindBullets && c.File != "" {
+				add(c.File)
+			}
+		}
+	}
+	_ = s.each(rels, func(_ string, e *model.Entry) bool {
+		if e.From != "" && want[e.From] {
+			out[e.From] = *e
+		}
+		return true
+	})
+	return out
+}

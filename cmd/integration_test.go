@@ -377,3 +377,60 @@ func TestConcurrentWrites(t *testing.T) {
 	}
 	has(t, ok(t, dir, "stats"), "6 cli", "6 tap")
 }
+
+// The plugin protocol end to end, as Conduit runs it: every view draws
+// through the binary, and a row's action is one `conduit call`.
+func TestPluginViewsAndTapsThroughTheBinary(t *testing.T) {
+	dir := journal(t)
+	ok(t, dir, "config", "set", "--timezone", "UTC")
+	task := data[entry](t, dir, "log", "Order printer paper")
+	ok(t, dir, "collection", "create", "Walk Rex", "--kind", "tracker")
+
+	out, errOut, code := run(t, dir, "", "conduit", "manifest")
+	if code != 0 {
+		t.Fatalf("manifest: exit %d\n%s", code, errOut)
+	}
+	var m conduit.Manifest
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Views) != 8 {
+		t.Fatalf("%d views", len(m.Views))
+	}
+	for _, v := range m.Views {
+		out, errOut, code := run(t, dir, "", "conduit", "view", v.Name)
+		if code != 0 {
+			t.Fatalf("view %s: exit %d\n%s", v.Name, code, errOut)
+		}
+		var res struct {
+			OK    bool
+			Title string
+			Root  map[string]any
+		}
+		if err := json.Unmarshal([]byte(out), &res); err != nil || !res.OK || res.Title == "" || res.Root["type"] == nil {
+			t.Fatalf("view %s: %v\n%s", v.Name, err, out)
+		}
+	}
+	if _, _, code := run(t, dir, "", "conduit", "view", "nonsense"); code == 0 {
+		t.Error("an unknown view must be a protocol failure")
+	}
+
+	// A tap: complete, recorded with origin tap, the views to redraw named.
+	req := fmt.Sprintf(`{"protocol":1,"tool":"complete","args":{"id":%q},"context":{"origin":"tap","principal":"owner"}}`, task.ID)
+	out, errOut, code = run(t, dir, req, "conduit", "call", "complete")
+	if code != 0 {
+		t.Fatalf("call: exit %d\n%s", code, errOut)
+	}
+	has(t, out, `"ok":true`, `"today"`, `"ritual"`)
+	out, _, _ = run(t, dir, "", "conduit", "view", "today")
+	has(t, out, `"icon":"bujo-done"`, `"tap":"reopen"`)
+	has(t, ok(t, dir, "stats"), "tap")
+
+	// reflect and the future log's push, as commands.
+	has(t, ok(t, dir, "reflect", "Slow start, good finish"), "Reflection saved")
+	item := data[entry](t, dir, "future", "add", "Trip to the coast", "--month", "2027-01")
+	has(t, ok(t, dir, "schedule", item.ID, "--month", "+1"), "Rescheduled")
+	if got := data[[]entry](t, dir, "future", "list"); len(got) != 1 || got[0].Month != "2027-02" {
+		t.Fatalf("pushed item: %+v", got)
+	}
+}

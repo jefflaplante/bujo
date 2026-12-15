@@ -302,10 +302,10 @@ func Tools() []ToolDef {
 				"rewrite":    str("The task rewritten; the copy takes this text"),
 			}, "id")}, "id", toolMigrate},
 		{Tool{Name: "schedule", Effect: "write", Changes: entryViews,
-			Description: "Send an open task to the future log. The task stays on its page marked scheduled and an open copy is written in the future log for a month or a day; with neither it is someday.",
+			Description: "Send an open task to the future log. The task stays on its page marked scheduled and an open copy is written in the future log for a month or a day; with neither it is someday. An entry already in the future log only gets the new target.",
 			InputSchema: obj(map[string]any{
 				"id":    idArg,
-				"month": str("Target month (" + monthArg + ")"),
+				"month": str("Target month (" + monthArg + ", or +1 for one month later than now)"),
 				"date":  str("Target day, YYYY-MM-DD"),
 			}, "id")}, "id", toolSchedule},
 		{Tool{Name: "pull", Effect: "write", Changes: entryViews,
@@ -360,6 +360,13 @@ func Tools() []ToolDef {
 				"reflection": str("One line about the day or month"),
 				"force":      boolean("Close although tasks are undecided"),
 			})}, "", toolReviewClose},
+		{Tool{Name: "reflect", Effect: "write", Changes: []string{"today", "ritual", "month"},
+			Description: "Write one line about a day (default today) or a month: a note tagged reflection. It does not close the day; review_close does.",
+			InputSchema: obj(map[string]any{
+				"text":  str("The reflection"),
+				"date":  str("The day (" + dateArg + "; default today)"),
+				"month": str("Reflect on a month instead (" + monthArg + ")"),
+			}, "text")}, "text", toolReflect},
 		{Tool{Name: "collection_show", Effect: "read",
 			Description: "Without name: the index of collections. With name: that collection's page (bullets), records or tracker marks.",
 			InputSchema: obj(map[string]any{"name": str("Collection name")})}, "name", toolCollectionShow},
@@ -591,6 +598,25 @@ func toolSchedule(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	if err := required("id", a.ID); err != nil {
+		return nil, err
+	}
+	e, err := p.Store.Get(a.ID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(a.Month) == "+1" {
+		// One month after the entry's own target, or after this month.
+		base := p.Store.ThisMonth()
+		if e.Scope == model.ScopeFuture && e.Month != "" {
+			base = e.Month
+		}
+		t, err := time.Parse("2006-01", base)
+		if err != nil {
+			return nil, argErr("month %q cannot be pushed", base)
+		}
+		a.Month, a.Date = t.AddDate(0, 1, 0).Format("2006-01"), ""
+	}
 	month, err := p.resolveMonth(a.Month, "")
 	if err != nil {
 		return nil, err
@@ -599,8 +625,45 @@ func toolSchedule(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.Scope == model.ScopeFuture {
+		// Already in the future log: only its target moves.
+		got, err := p.Store.Reschedule(a.ID, month, date)
+		if err != nil {
+			return nil, err
+		}
+		return &CallResult{Content: "Rescheduled:\n" + p.entryLine(*got, true), Data: map[string]any{"entry": got}, Changed: changedBy(got)}, nil
+	}
 	orig, copy, err := p.Store.Schedule(a.ID, month, date)
 	return p.moved("Scheduled", orig, copy, err)
+}
+
+func toolReflect(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	var a struct{ Text, Date, Month string }
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := required("text", a.Text); err != nil {
+		return nil, err
+	}
+	spec := store.AddSpec{Type: model.TypeNote, Text: strings.TrimSpace(a.Text), Tags: []string{"reflection"}}
+	if a.Month != "" {
+		m, err := p.resolveMonth(a.Month, "")
+		if err != nil {
+			return nil, err
+		}
+		spec.Scope, spec.Month = model.ScopeMonth, m
+	} else {
+		d, err := p.resolveDate(a.Date, p.today())
+		if err != nil {
+			return nil, err
+		}
+		spec.Date = d
+	}
+	e, err := p.Store.Add(spec)
+	if err != nil {
+		return nil, err
+	}
+	return &CallResult{Content: "Reflection saved:\n" + p.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
 }
 
 func toolPull(p *Plugin, raw json.RawMessage) (*CallResult, error) {
