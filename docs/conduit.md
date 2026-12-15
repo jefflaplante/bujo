@@ -95,6 +95,11 @@ the agent and a tap run the same code. Required arguments are in bold.
 | `collection_show` | read | `name` |
 | `collection_create` | write | **`name`**, `kind` (bullets, records, tracker), `description`; or `line` instead of name and kind (as typed on the tile: `Name`, `records: Name`, `tracker: Name`) |
 | `collection_add` | write | **`name`**, **`entry`**, or `line` instead of entry (`key: value; key: value`, or plain text, stored as `{"text": ...}`) |
+| `collection_record_edit` | write | **`name`**, **`id`** (the record's `_id`, or a unique prefix), `entry` (all the new fields) or `line` |
+| `collection_record_remove` | write | **`name`**, **`id`** |
+| `collection_rename` | write | **`name`**, **`to`** |
+| `collection_describe` | write | **`name`**, `description` (empty clears it) |
+| `collection_delete` | write | **`name`** |
 | `collection_convert` | write | **`name`** (a records collection), `to` (tracker), `dry_run`, `name_field`, `dates_field` |
 | `track` | write | **`tracker`**, `date`, `on` |
 | `stats` | read | `month` |
@@ -117,11 +122,15 @@ Eight views, each meant to be a tile. In ritual order:
 | `ritual` | Until the day is set: tasks carried from earlier days, items due from the future log, the month's tasks not yet on a day, today so far, and the "Day is set" button. From `evening_from` (default 17:00) until the day is closed: today's tasks with "n of m decided", the lines written about the day with a line to add one, and "Close the day". Otherwise one line. |
 | `today` | Today's log in the order it was written, nested entries under their parent, with the capture line. |
 | `month` | The month's theme and focus, the events still to come, the month's task page, the goals. |
-| `future` | One list per month ahead, then someday. |
+| `future` | One list per month ahead, then someday. Only what is still open is drawn: a row that was pulled, finished or struck leaves the tile once its action has run; `bujo history` and `bujo stats` still have it. |
 | `migration` | Last month's tasks that still have no mark. One line once last month is settled. |
 | `trackers` | A row of squares per tracker for the last 15 days, then a "New tracker" line. |
-| `collections` | The index of every collection with a "New collection" line; each row opens to the collection (its page, its newest 30 records, or a tracker's marks by month). Then, for up to eight bullets or records collections, their open entries (or newest three records) and a line to add to them. |
-| `stale` | Open tasks first logged many days ago or migrated many times. |
+| `collections` | The index of every collection as a folder row (name, description, kind, count) and a "New collection" line. Nothing else: no entry, record or mark is ever drawn on this tile. |
+| `stale` | Open tasks first logged many days ago or migrated many times, except those now sitting on a later day or month: they come back when that date arrives. The `stale` tool and `bujo stale` list them all. |
+
+A ninth view, `collection`, is a sheet (Conduit's plugins.md, Sheets), not
+a tile: the manifest marks it `"sheet": true` and it is drawn with the
+argument `name` when a folder row is opened. See Collection sheets below.
 
 A marked row stays on its page with its glyph: `bujo-done`, `bujo-migrated`
 (with "→ Dec 16" where the copy went), `bujo-scheduled`, `bujo-struck`.
@@ -170,8 +179,8 @@ agent turn and only these list words, so an older client does it too:
 |---|---|
 | "New tracker" under the trackers | `collection_create` with `kind: tracker` |
 | "New collection" under the index | `collection_create` with `line`: `Packing list` is a page of bullets, `records: Gifts` a records collection, `tracker: Stretch` a tracker |
-| "Add to *name*" under a bullets collection | `log` with `collection` (the first line of an empty one too) |
-| "Add to *name*" under a records collection | `collection_add` with `line` |
+| "Add to *name*" in a bullets collection's sheet | `log` with `collection` (the first line of an empty one too) |
+| "Add to *name*" in a records collection's sheet | `collection_add` with `line` |
 
 A typed record is `key: value; key: value` (split at each `;`, then at the
 first `:`), or plain text without a colon, kept as `{"text": ...}`. At most
@@ -181,6 +190,50 @@ the reason, which the client shows on the line.
 
 Ticking stays on the trackers tile; a tracker's row in the index opens to
 its marks.
+
+### Collection sheets
+
+With a gateway that lists `surface.sheet.v1` in the view request's
+`supports`, every folder row of the `collections` tile carries
+`sheet: {view: "collection", args: {name: <slug>}}`, and a client that
+opens sheets shows the collection over the home screen when the row is
+tapped. Without it (an older gateway, or `bujo conduit view collections`
+run by hand with nothing on stdin) the rows are plain and open nothing;
+the content is then reached through the tools and the CLI only. The tile
+is the same either way: names, kinds, descriptions and counts.
+
+What the sheet draws, by kind:
+
+| Kind | Rows | Row menu (hold; right-click on a Mac) |
+|---|---|---|
+| bullets | The page's entries as journal bullets, with the same tap, slider and swipe gestures as the day's log, and an "Add to *name*" line | Edit (`edit`; the prompt starts with the entry's text) and Strike (`cancel`) beside the journal's marks. An entry is never deleted: striking keeps it on the page with a line through it, and Reopen undoes it |
+| records | One row per record: the title is its `name`, `title`, `text` or first text field, the other fields are the subtitle. A record whose title or subtitle had to be cut short has every field in the row's detail; a shorter one has no detail, so its menu offers no Details. 100 records a page, newest first, with "Older" and "Newer" rows that open the next page, so every record is reachable. An "Add to *name*" line takes `key: value; key: value` | Edit (`collection_record_edit`; the prompt starts with the record as `key: value; …`, the row's `input_text`) and Remove (`collection_record_remove`, asked first) |
+| tracker | The last 15 days as squares that tick, the count of days marked, and the marks by month | none |
+
+Under the rows, "This collection" has Rename (`collection_rename`), Edit
+description (`collection_describe`; the sheet cannot clear a description,
+since an empty line is not sent: use the tool or the CLI) and Delete
+collection (`collection_delete`, asked first). Each is a row whose tap
+opens the prompt or the question.
+
+Removing a record takes it out of `collections/<slug>.json`; deleting a
+collection takes out its index entry, its file and, for a tracker, its
+marks, in one commit. Neither is kept anywhere in the journal's files,
+and both stay in its git history: `git revert` of that commit brings the
+record or the collection back. The row's undo window (5 seconds) cancels
+the call before it is made.
+
+A sheet whose collection is gone (deleted from here or from somewhere
+else) draws one line saying so. A rename keeps the collection's slug, the
+sheet's argument, so the open sheet shows the new name in place.
+
+**Record ids.** Every record carries `_id`, 8 hex characters, given when
+it is added. It is the store's own field: it is not part of a record's
+fields in the views, in `collection_convert` or in a typed line, and
+editing a record keeps it. `bujo upgrade` gives one to every record that
+has none, in one commit of its own; running it again changes nothing.
+Until then the sheet still lists such records, without Edit and Remove,
+under a note and a "Give them ids" button that calls `upgrade`.
 
 ### Habits kept as records
 

@@ -125,8 +125,14 @@ func TestManifest(t *testing.T) {
 	if m.Protocol != 1 || m.Name != "bujo" || m.Guide == "" {
 		t.Fatalf("manifest header: %+v", m)
 	}
-	if len(m.Views) == 0 || len(m.Views) > 8 {
-		t.Fatalf("%d views: every view is meant to be a tile and Conduit takes at most 8 tiles", len(m.Views))
+	tiles := 0
+	for _, v := range m.Views {
+		if !v.Sheet {
+			tiles++
+		}
+	}
+	if tiles == 0 || tiles > 8 {
+		t.Fatalf("%d tile views: every view that is not a sheet is meant to be a tile and Conduit takes at most 8 tiles", tiles)
 	}
 	views := map[string]bool{}
 	for _, v := range m.Views {
@@ -202,6 +208,12 @@ func TestEveryTool(t *testing.T) {
 		{"collection_show", map[string]any{"name": "Home projects"}, "Seal the deck"},
 		{"collection_create", map[string]any{"name": "Books to read"}, "Books to read"},
 		{"collection_add", map[string]any{"name": "Birthdays", "entry": map[string]any{"name": "Rex", "date": "January 1"}}, ""},
+		{"collection_record_edit", map[string]any{"name": "Birthdays", "id": "", "line": "name: Rex; date: January 2"}, "Edited"},
+		{"collection_record_remove", map[string]any{"name": "Birthdays", "id": ""}, "git history"},
+		{"collection_add", map[string]any{"name": "Birthdays", "entry": map[string]any{"name": "Rex", "date": "January 1"}}, ""},
+		{"collection_rename", map[string]any{"name": "Books to read", "to": "Reading list"}, "Reading list"},
+		{"collection_describe", map[string]any{"name": "Reading list", "description": "What to read next"}, "Reading list"},
+		{"collection_delete", map[string]any{"name": "Reading list"}, "git history"},
 		{"track", map[string]any{"tracker": "Walk Rex"}, ""},
 		{"collection_convert", map[string]any{"name": "Birthdays", "dry_run": true, "name_field": "name"}, "Dry run: nothing written"},
 		{"stats", map[string]any{}, ""},
@@ -211,8 +223,18 @@ func TestEveryTool(t *testing.T) {
 		{"upgrade", map[string]any{}, ""},
 	}
 	ran := map[string]bool{}
+	recordID := ""
 	for _, c := range calls {
+		if id, ok := c.args["id"]; ok && id == "" {
+			c.args["id"] = recordID
+		}
 		res := f.call(t, c.tool, c.args)
+		if c.tool == "collection_add" {
+			recordID = store.RecordID(res.Data.(map[string]any))
+			if recordID == "" {
+				t.Fatalf("collection_add returned no record id: %v", res.Data)
+			}
+		}
 		ran[c.tool] = true
 		if c.want != "" && !strings.Contains(res.Content, c.want) {
 			t.Errorf("%s: content lacks %q:\n%s", c.tool, c.want, res.Content)
@@ -256,7 +278,7 @@ func TestWritesNameTheViewsTheyChange(t *testing.T) {
 	has(f.call(t, "complete", map[string]any{"id": f.ids["paper"]}), "today", "ritual", "stale")
 	has(f.call(t, "complete", map[string]any{"id": f.ids["trip"]}), "month", "ritual")
 	has(f.call(t, "schedule", map[string]any{"id": f.ids["plan"], "month": "next"}), "today", "future", "ritual")
-	has(f.call(t, "complete", map[string]any{"id": f.ids["deck"]}), "collections")
+	has(f.call(t, "complete", map[string]any{"id": f.ids["deck"]}), "collections", "collection")
 	has(f.call(t, "track", map[string]any{"tracker": "Walk Rex"}), "trackers")
 	has(f.call(t, "review_close", map[string]any{"kind": "morning"}), "ritual")
 	if res := f.call(t, "list", map[string]any{}); len(res.Changed) != 0 {
@@ -305,7 +327,31 @@ func TestReflectDoesNotCloseTheDay(t *testing.T) {
 // scene draws a view and returns it as Conduit will read it: decoded JSON.
 func (f *fixture) scene(t *testing.T, name string) (string, map[string]any) {
 	t.Helper()
-	res, err := f.p.View(name)
+	return f.sceneOf(t, ViewRequest{View: name, Supports: []string{SheetCapability}})
+}
+
+// sheet opens the sheet a row names, as Conduit does for a tap on it.
+func (f *fixture) sheet(t *testing.T, r map[string]any) (string, map[string]any) {
+	t.Helper()
+	decl, ok := r["sheet"].(map[string]any)
+	if !ok {
+		t.Fatalf("row %v opens no sheet", r["id"])
+	}
+	args, _ := decl["args"].(map[string]any)
+	return f.sceneOf(t, ViewRequest{Protocol: 1, View: decl["view"].(string), Args: args, Supports: []string{SheetCapability}})
+}
+
+// collectionSheet opens a collection's sheet by its slug.
+func (f *fixture) collectionSheet(t *testing.T, slug string) (string, map[string]any) {
+	t.Helper()
+	_, root := f.scene(t, "collections")
+	return f.sheet(t, row(t, findList(root, "bujo-collections"), slug))
+}
+
+func (f *fixture) sceneOf(t *testing.T, req ViewRequest) (string, map[string]any) {
+	t.Helper()
+	name := req.View
+	res, err := f.p.Draw(req)
 	if err != nil {
 		t.Fatalf("view %s: %v", name, err)
 	}
@@ -330,16 +376,16 @@ var (
 	// The icons Conduit's list vocabulary knows after this work.
 	listIcons = map[string]bool{"archive": true, "trash": true, "clock": true, "bell": true, "flag": true,
 		"envelope": true, "envelope-open": true, "reply": true, "pin": true, "check": true, "star": true,
-		"folder": true, "mute": true, "eye": true, "more": true, "undo": true,
+		"folder": true, "mute": true, "eye": true, "more": true, "undo": true, "edit": true,
 		"bujo-task": true, "bujo-done": true, "bujo-migrated": true, "bujo-scheduled": true, "bujo-struck": true,
 		"bujo-event": true, "bujo-note": true, "bujo-priority": true, "bujo-inspiration": true, "bujo-explore": true}
 	listKeys = map[string]bool{"type": true, "id": true, "empty": true, "max_rows": true, "items": true, "actions": true,
 		"leading": true, "trailing": true, "menu": true, "slider": true, "compose": true}
 	itemKeys = map[string]bool{"id": true, "ref": true, "title": true, "subtitle": true, "meta": true, "badge": true,
 		"icon": true, "tone": true, "detail": true, "leading": true, "trailing": true, "tap": true, "menu": true,
-		"signifiers": true, "struck": true, "indent": true}
+		"signifiers": true, "struck": true, "indent": true, "sheet": true, "input_text": true}
 	actionKeys = map[string]bool{"id": true, "label": true, "icon": true, "tone": true, "effect": true,
-		"pending_icon": true, "plugin": true, "options": true, "input": true}
+		"pending_icon": true, "plugin": true, "options": true, "input": true, "confirm": true}
 )
 
 // checkScene applies the rules Conduit's validator applies to a plugin
@@ -502,6 +548,26 @@ func checkList(t *testing.T, view, path string, n map[string]any, checkPlugin fu
 		}
 		if title, _ := it["title"].(string); title == "" {
 			bad("item %s: no title", id)
+		}
+		if in, ok := it["input_text"].(string); ok && (in == "" || len([]rune(in)) > 500) {
+			bad("item %s: input_text of %d characters", id, len([]rune(in)))
+		}
+		if sh, ok := it["sheet"]; ok {
+			decl, _ := sh.(map[string]any)
+			isSheet := false
+			for _, v := range views() {
+				if v.Name == decl["view"] && v.Sheet {
+					isSheet = true
+				}
+			}
+			if !isSheet {
+				bad("item %s: sheet %v names no sheet view", id, sh)
+			}
+			for k, v := range decl["args"].(map[string]any) {
+				if _, ok := v.(string); !ok {
+					bad("item %s: sheet argument %s is not text", id, k)
+				}
+			}
 		}
 		if ref, ok := it["ref"].(string); len(actions) > 0 && (!ok || !refRe.MatchString(ref)) {
 			bad("item %s: ref %q", id, ref)
@@ -922,8 +988,8 @@ func TestMonthFutureAndMigrationViews(t *testing.T) {
 		t.Error("January still has a list after its only item was pushed")
 	}
 	row(t, findList(root, "bujo-future-2027-02"), f.ids["coast"])
-	if r := row(t, findList(root, "bujo-future-someday"), f.ids["knives"]); r["icon"] != "bujo-migrated" || r["meta"] != "→ December" {
-		t.Errorf("pulled someday item: %v", r)
+	if l := findList(root, "bujo-future-someday"); l != nil {
+		t.Errorf("someday is still drawn after its only item was pulled: %v", rows(l))
 	}
 
 	title, root = f.scene(t, "migration")
@@ -978,10 +1044,12 @@ func TestTrackersCollectionsAndStaleViews(t *testing.T) {
 		t.Errorf("title %q", title)
 	}
 	idx := findList(root, "bujo-collections")
-	if r := row(t, idx, "home-projects"); r["badge"] != "1" || r["meta"] != "bullets" || !strings.Contains(r["detail"].(string), "Seal the deck") {
+	r := row(t, idx, "home-projects")
+	if r["badge"] != "1" || r["meta"] != "bullets" || strings.Contains(r["detail"].(string), "Seal the deck") {
 		t.Errorf("index row: %v", r)
 	}
-	page := findList(root, "bujo-col-home-projects")
+	_, sheet := f.sheet(t, r)
+	page := findList(sheet, "bujo-col-home-projects")
 	if res := f.swipe(t, page, f.ids["deck"], "today", 0, ""); !res.OK {
 		t.Fatal(res.Error)
 	}
@@ -990,8 +1058,28 @@ func TestTrackersCollectionsAndStaleViews(t *testing.T) {
 	if title != "Stale · 1 to face" {
 		t.Errorf("title %q", title)
 	}
-	if r := row(t, findList(root, "bujo-stale"), f.ids["bulb"]); r["badge"] != "3×" || r["subtitle"] != "Open 0 days · on today" {
+	stale := findList(root, "bujo-stale")
+	if r := row(t, stale, f.ids["bulb"]); r["badge"] != "3×" || r["subtitle"] != "Open 0 days · on today" {
 		t.Errorf("stale row: %v", r)
+	}
+
+	// Sent to tomorrow, the task has been faced for today: the tile lets it
+	// go, and has it back when tomorrow comes. The stale
+	// tool lists it all along.
+	tomorrow := morning.AddDate(0, 0, 1)
+	f.call(t, "schedule", map[string]any{"id": f.ids["bulb"], "date": tomorrow.Format("2006-01-02")})
+	title, root = f.scene(t, "stale")
+	if got := rows(findList(root, "bujo-stale")); title != "Stale" || len(got) != 0 {
+		t.Errorf("after the send to tomorrow: %q %v", title, got)
+	}
+	if res := f.call(t, "stale", map[string]any{"days": 0, "migrations": 3}); !strings.Contains(res.Content, "Replace the hallway bulb") {
+		t.Errorf("the stale tool lost the moved task: %s", res.Content)
+	}
+	f.now = tomorrow
+	title, root = f.scene(t, "stale")
+	got := rows(findList(root, "bujo-stale"))
+	if title != "Stale · 1 to face" || len(got) != 1 {
+		t.Errorf("the day after: %q %v", title, got)
 	}
 }
 
@@ -1000,5 +1088,48 @@ func TestViewsNeedACurrentJournal(t *testing.T) {
 	res, err := p.View("today")
 	if err != nil || res.OK || !strings.Contains(res.Error, "bujo init") {
 		t.Fatalf("uninitialized: %+v %v", res, err)
+	}
+}
+
+// The future log draws only what is still ahead: a row that was pulled,
+// finished or struck is gone from the tile at its next draw, on the same day,
+// and stays in the journal. Someday has no month to age out by.
+func TestFutureViewDrawsOnlyOpenRows(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	f.add(t, "done", store.AddSpec{Text: "Oil the gate for Acme", Scope: model.ScopeFuture})
+	f.add(t, "struck", store.AddSpec{Text: "Sell the old ladder", Scope: model.ScopeFuture})
+	f.add(t, "open", store.AddSpec{Text: "Plan projects.alpha", Scope: model.ScopeFuture})
+
+	title, root := f.scene(t, "future")
+	someday := findList(root, "bujo-future-someday")
+	for _, name := range []string{"knives", "done", "struck", "open"} {
+		row(t, someday, f.ids[name])
+	}
+	if res := f.swipe(t, someday, f.ids["knives"], "pullmonth", 0, ""); !res.OK {
+		t.Fatal(res.Error)
+	}
+	f.call(t, "future_complete", map[string]any{"id": f.ids["done"]})
+	f.call(t, "cancel", map[string]any{"id": f.ids["struck"]})
+
+	after, root := f.scene(t, "future")
+	if title != "Future log · 6" || after != "Future log · 3" {
+		t.Errorf("titles %q then %q", title, after)
+	}
+	someday = findList(root, "bujo-future-someday")
+	if got := rows(someday); len(got) != 1 || got[0]["id"] != f.ids["open"] {
+		t.Errorf("someday after three were decided: %v", got)
+	}
+	for _, name := range []string{"knives", "done", "struck"} {
+		if _, err := f.p.Store.Get(f.ids[name]); err != nil {
+			t.Errorf("%s is gone from the journal: %v", name, err)
+		}
+	}
+
+	// A group left with nothing open is not drawn.
+	f.call(t, "cancel", map[string]any{"id": f.ids["open"]})
+	_, root = f.scene(t, "future")
+	if findList(root, "bujo-future-someday") != nil {
+		t.Error("someday is still drawn with nothing open")
 	}
 }

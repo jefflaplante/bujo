@@ -206,7 +206,9 @@ func recordKeys(recs []map[string]any) []string {
 	seen := map[string]bool{}
 	for _, r := range recs {
 		for k := range r {
-			seen[k] = true
+			if k != RecordIDKey {
+				seen[k] = true
+			}
 		}
 	}
 	out := make([]string, 0, len(seen))

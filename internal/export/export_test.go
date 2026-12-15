@@ -60,7 +60,7 @@ func TestExportAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	add(store.AddSpec{Text: "Seal the deck", Collection: "Home projects"})
-	if err := s.AddRecord("Birthdays", map[string]any{"name": "Rex", "date": "January 1"}); err != nil {
+	if _, err := s.AddRecord("Birthdays", map[string]any{"name": "Rex", "date": "January 1"}); err != nil {
 		t.Fatal(err)
 	}
 

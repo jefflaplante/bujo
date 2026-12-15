@@ -1,9 +1,7 @@
 package conduit
 
 import (
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -32,14 +30,22 @@ func views() []View {
 		{Name: "trackers", Title: "Trackers",
 			Description: "One row of squares per tracker for the last 15 days; tap a square to fill it."},
 		{Name: "collections", Title: "Collections",
-			Description: "The index of collections and the open tasks on their pages."},
+			Description: "The index of collections: each one's name, kind and size. A row opens the collection."},
+		{Name: "collection", Title: "Collection", Sheet: true,
+			Description: "One collection, opened from its row in the index: its entries, records or marks, with a line to add to it."},
 		{Name: "stale", Title: "Stale tasks",
 			Description: "Open tasks that keep being put off, to finish, move, rewrite or let go."},
 	}
 }
 
-// View draws the named view as a surface scene.
+// View draws the named view as a surface scene, as an older Conduit asks
+// for it: no arguments, the first vocabulary only.
 func (p *Plugin) View(name string) (*ViewResult, error) {
+	return p.Draw(ViewRequest{View: name})
+}
+
+// Draw draws the view a request names.
+func (p *Plugin) Draw(req ViewRequest) (*ViewResult, error) {
 	if !p.Store.IsInitialized() {
 		return &ViewResult{OK: false, Error: "bujo is not initialized: run `bujo init` first"}, nil
 	}
@@ -49,12 +55,13 @@ func (p *Plugin) View(name string) (*ViewResult, error) {
 	draw := map[string]func(*viewer) (string, map[string]any, error){
 		"ritual": (*viewer).ritual, "today": (*viewer).today, "month": (*viewer).month,
 		"future": (*viewer).future, "migration": (*viewer).migration, "trackers": (*viewer).trackers,
-		"collections": (*viewer).collections, "stale": (*viewer).stale,
-	}[name]
+		"collections": (*viewer).collections, "collection": (*viewer).collection, "stale": (*viewer).stale,
+	}[req.View]
 	if draw == nil {
-		return nil, fmt.Errorf("unknown view %q", name)
+		return nil, fmt.Errorf("unknown view %q", req.View)
 	}
-	v := &viewer{p: p, s: p.Store, now: p.now(), limit: 3}
+	v := &viewer{p: p, s: p.Store, now: p.now(), limit: 3, args: req.Args,
+		sheets: containsStr(req.Supports, SheetCapability)}
 	if cfg, err := p.Store.LoadConfig(); err == nil {
 		v.limit = cfg.RewriteLimit()
 		v.evening = cfg.Evening()
@@ -73,6 +80,10 @@ type viewer struct {
 	now     time.Time
 	limit   int    // migrations after which a task must be rewritten; 0 = never
 	evening string // HH:MM the evening reflection starts
+	// sheets is true when the gateway opens sheets, so rows may name one;
+	// args are this draw's own, when it is a sheet.
+	sheets bool
+	args   map[string]any
 }
 
 func (v *viewer) day() string    { return v.now.Format("2006-01-02") }
@@ -143,6 +154,7 @@ const (
 	actPriority  = "priority"
 	actInspire   = "inspiration"
 	actExplore   = "explore"
+	actEdit      = "edit" // change the entry's text, in a collection's sheet
 )
 
 var refArgs = map[string]any{"id": "{{item.ref}}"}
@@ -206,6 +218,10 @@ func (v *viewer) action(id, rewriteTo string) map[string]any {
 		return act(id, v.now.Format("January"), iconMigrated, "info", iconMigrated, "pull", args(map[string]any{"to": "month"}))
 	case actPush:
 		return act(id, "Push a month", iconScheduled, "accent", "", "schedule", args(map[string]any{"month": "+1"}))
+	case actEdit:
+		a := act(id, "Edit", editIcon, "accent", "", "edit", args(map[string]any{"text": "{{input.text}}"}))
+		a["input"] = map[string]any{"placeholder": "Edit the entry"}
+		return a
 	case actPriority, actInspire, actExplore:
 		label := strings.ToUpper(id[:1]) + id[1:]
 		return act(id, label, sigIcon[id], "neutral", "", "signify", args(map[string]any{"signifier": id}))
@@ -298,6 +314,8 @@ type list struct {
 	hasTask   bool
 	compose   map[string]any
 	copies    map[string]model.Entry
+	// sheet is a list in a collection's sheet: a row's menu also edits it.
+	sheet bool
 }
 
 func (v *viewer) newList(id string, m mode, empty string, es []model.Entry) *list {
@@ -398,8 +416,13 @@ func (l *list) add(e model.Entry, depth int, subtitle string) map[string]any {
 	if o.tap != "" {
 		it["tap"] = o.tap
 	}
-	if !o.menu {
+	switch {
+	case !o.menu:
 		it["menu"] = []string{}
+	case l.sheet && len([]rune(e.Text)) <= sheetInputMax:
+		it["input_text"] = e.Text
+	case l.sheet:
+		it["menu"] = signifierActions // too long to put in the edit line
 	}
 	for _, id := range append(append([]string{o.tap}, o.leading...), o.trailing...) {
 		if id != "" {
@@ -452,10 +475,15 @@ func (l *list) node() map[string]any {
 		}
 	}
 	if l.mode != modeRead && len(l.items) > 0 {
+		menu := signifierActions
+		if l.sheet {
+			actions = append(actions, l.v.action(actEdit, ""))
+			menu = append([]string{actEdit}, signifierActions...)
+		}
 		for _, id := range signifierActions {
 			actions = append(actions, l.v.action(id, ""))
 		}
-		n["menu"] = signifierActions
+		n["menu"] = menu
 	}
 	if len(actions) > 0 {
 		n["actions"] = actions
@@ -878,7 +906,11 @@ func (v *viewer) future() (string, map[string]any, error) {
 		return "", nil, err
 	}
 	// The months ahead that have something, then anything overdue, then
-	// someday. Rows that were pulled or struck stay, marked.
+	// someday. Only what is still ahead is drawn: a row that was pulled,
+	// finished or struck leaves the tile when its action has run (the undo
+	// window is before that) and is history from then on (bujo history, bujo
+	// stats). Someday has no date to age out by, so marked rows kept there
+	// would pile up for good.
 	groups := map[string][]model.Entry{}
 	var keys []string
 	total := 0
@@ -898,15 +930,13 @@ func (v *viewer) future() (string, map[string]any, error) {
 	var kids []any
 	shown := 0
 	for _, k := range keys { // List sorts by month, undated last
-		es := groups[k]
-		live := false
-		for _, e := range es {
+		var es []model.Entry
+		for _, e := range groups[k] {
 			if e.Status == model.StatusOpen || e.Status == model.StatusLogged {
-				live = true
+				es = append(es, e)
 			}
 		}
-		// A month that is over and fully decided is history.
-		if !live && k != "someday" && k < v.month0() {
+		if len(es) == 0 {
 			continue
 		}
 		if shown == 7 {
@@ -925,10 +955,9 @@ func (v *viewer) future() (string, map[string]any, error) {
 		}
 		l := v.newList(id, modeFuture, "", nil)
 		l.maxRows = 8
-		l.copies = v.s.Copies(es)
 		for _, e := range es {
 			it := l.add(e, 0, "")
-			if _, moved := l.copies[e.ID]; !moved && e.Date != "" {
+			if e.Date != "" {
 				if t, err := time.Parse("2006-01-02", e.Date); err == nil {
 					it["meta"] = t.Format("2")
 				}
@@ -1011,23 +1040,7 @@ func (v *viewer) trackers() (string, map[string]any, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		var squares []any
-		for i := trackerDays - 1; i >= 0; i-- {
-			d := v.now.AddDate(0, 0, -i)
-			day := d.Format("2006-01-02")
-			sq := button("trk."+c.Slug+"."+day, d.Format("2"), "track",
-				map[string]any{"tracker": c.Name, "date": day, "on": !marked[day]})
-			sq["style"] = "square"
-			if marked[day] {
-				sq["on"] = true
-			}
-			if i == 0 {
-				sq["tone"] = "accent"
-			}
-			squares = append(squares, sq)
-		}
-		kids = append(kids, label(c.Name),
-			map[string]any{"type": "stack", "axis": "h", "gap": 4, "children": squares})
+		kids = append(kids, label(c.Name), v.squares(c, marked))
 	}
 	if n == 0 {
 		return "Trackers", stack(
@@ -1038,233 +1051,6 @@ func (v *viewer) trackers() (string, map[string]any, error) {
 	return fmt.Sprintf("Trackers · last %d days", trackerDays), stack(kids...), nil
 }
 
-// ─── Collections ────────────────────────────────────────────────────────────
-
-// Bounds on what the collections tile shows.
-const (
-	detailRecords   = 30  // records in a records collection's opened detail
-	detailRecordLen = 400 // characters of one record there
-	detailMarkDays  = 60  // days a tracker's detail counts back
-	colPages        = 8   // collections drawn with their own add line
-	colRecordRows   = 3   // newest records drawn under a records collection
-)
-
-// collections is the index of every collection, then a section for each
-// bullets and records collection with a line to add to it: its open
-// entries (or its newest records) above the line. Only the agreed list
-// vocabulary is used, so a client from before these sections works.
-func (v *viewer) collections() (string, map[string]any, error) {
-	idx, err := v.s.Collections()
-	if err != nil {
-		return "", nil, err
-	}
-	index := map[string]any{"type": "list", "id": "bujo-collections", "empty": "No collections yet", "max_rows": 12,
-		"compose": composeLine("New collection: a name; records: or tracker: before it for those", "collection_create",
-			map[string]any{"line": "{{input.text}}"})}
-	var rows, pages []any
-	for _, c := range idx.Collections {
-		row := map[string]any{"id": c.Slug, "ref": c.Slug, "title": c.Name, "meta": c.Kind, "icon": "folder",
-			"leading": []string{}, "trailing": []string{}, "menu": []string{}}
-		if c.Description != "" {
-			row["subtitle"] = clip(c.Description, 200)
-		}
-		page := len(pages) < 2*colPages
-		switch c.Kind {
-		case model.KindBullets:
-			es, err := v.s.List(store.Filter{Scope: model.ScopeCollection, Collection: c.Name})
-			if err != nil {
-				return "", nil, err
-			}
-			row["badge"] = fmt.Sprintf("%d", len(es))
-			row["detail"] = "**" + c.Name + "**\n\n" + p2md(v.p, es)
-			if page {
-				var open []model.Entry
-				for _, e := range es {
-					if e.Status == model.StatusOpen || e.Status == model.StatusLogged {
-						open = append(open, e)
-					}
-				}
-				l := v.newList("bujo-col-"+c.Slug, modeCollection, "", open)
-				l.maxRows = 5
-				l.compose = composeLine("Add to "+c.Name, "log", map[string]any{"text": "{{input.text}}", "collection": c.Name})
-				pages = append(pages, label(c.Name), l.node())
-			}
-		case model.KindRecords:
-			p, err := v.s.CollectionPage(&c)
-			if err != nil {
-				return "", nil, err
-			}
-			row["badge"] = fmt.Sprintf("%d", len(p.Records))
-			row["detail"] = "**" + c.Name + "**\n\n" + records2md(p.Records)
-			if page {
-				pages = append(pages, label(c.Name), recordsList(c, p.Records))
-			}
-		case model.KindTracker:
-			days, err := v.s.TrackerDays(c.Slug)
-			if err != nil {
-				return "", nil, err
-			}
-			row["badge"] = fmt.Sprintf("%d", len(days))
-			row["detail"] = "**" + c.Name + "**\n\n" + v.marks2md(days)
-		}
-		rows = append(rows, row)
-	}
-	if rows == nil {
-		rows = []any{}
-	}
-	index["items"] = rows
-	return fmt.Sprintf("Collections · %d", len(rows)), stack(append([]any{index}, pages...)...), nil
-}
-
-// recordsList is a records collection's newest records, read only, with a
-// line to type a new one into.
-func recordsList(c model.CollectionMeta, recs []map[string]any) map[string]any {
-	items := []any{}
-	for i := len(recs) - 1; i >= 0 && len(items) < colRecordRows; i-- {
-		line := recordLine(recs[i])
-		items = append(items, map[string]any{"id": fmt.Sprintf("r%d", i), "title": clip(line, 120), "icon": iconNote,
-			"detail": "- " + clip(recordMD(recs[i]), detailRecordLen), "leading": []string{}, "trailing": []string{}, "menu": []string{}})
-	}
-	n := map[string]any{"type": "list", "id": "bujo-rec-" + c.Slug, "max_rows": colRecordRows,
-		"empty": "No records yet", "items": items,
-		"compose": composeLine("Add to "+c.Name+": key: value; key: value", "collection_add",
-			map[string]any{"name": c.Name, "line": "{{input.text}}"})}
-	if len(recs) > colRecordRows {
-		n["max_rows"] = colRecordRows
-	}
-	return n
-}
-
-// recordKeys is a record's field names, sorted, with text first.
-func recordKeysOf(r map[string]any) []string {
-	keys := make([]string, 0, len(r))
-	for k := range r {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(a, b int) bool {
-		if (keys[a] == "text") != (keys[b] == "text") {
-			return keys[a] == "text"
-		}
-		return keys[a] < keys[b]
-	})
-	return keys
-}
-
-// recordLine is a record as plain text: key: value; key: value.
-func recordLine(r map[string]any) string {
-	var parts []string
-	for _, k := range recordKeysOf(r) {
-		val := strings.Join(strings.Fields(recordValue(r[k])), " ")
-		if k == "text" && len(r) == 1 {
-			return val
-		}
-		parts = append(parts, k+": "+val)
-	}
-	return strings.Join(parts, "; ")
-}
-
-// recordMD is a record as Markdown: **key**: value · **key**: value.
-func recordMD(r map[string]any) string {
-	var parts []string
-	for _, k := range recordKeysOf(r) {
-		parts = append(parts, "**"+mdEscape(k)+"**: "+mdEscape(recordValue(r[k])))
-	}
-	return strings.Join(parts, " · ")
-}
-
-// p2md is a collection's page as a Markdown checklist.
-func p2md(_ *Plugin, es []model.Entry) string {
-	if len(es) == 0 {
-		return "_Nothing on this page yet. Type the first line under the collection below._"
-	}
-	var b strings.Builder
-	for _, e := range es {
-		b.WriteString("- " + Bullet(e) + " " + e.Text + "\n")
-	}
-	return b.String()
-}
-
-// records2md is a records collection as Markdown, one record a line, its
-// fields as **key**: value in the order of their names. The newest come
-// first, at most detailRecords of them, each clipped.
-func records2md(recs []map[string]any) string {
-	if len(recs) == 0 {
-		return "_No records yet. Type one under the collection below: key: value; key: value, or plain text._"
-	}
-	var b strings.Builder
-	n := 0
-	for i := len(recs) - 1; i >= 0 && n < detailRecords; i-- {
-		n++
-		b.WriteString("- " + clip(recordMD(recs[i]), detailRecordLen) + "\n")
-	}
-	if len(recs) > n {
-		fmt.Fprintf(&b, "\n_%d older records not shown._\n", len(recs)-n)
-	}
-	return b.String()
-}
-
-// recordValue is a record's value as one line of text.
-func recordValue(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case nil:
-		return ""
-	case bool, float64:
-		return fmt.Sprint(x)
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Sprint(v)
-	}
-	return string(raw)
-}
-
-// mdEscape keeps a value's characters from being read as Markdown.
-func mdEscape(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.NewReplacer("\\", "\\\\", "*", "\\*", "_", "\\_", "`", "\\`", "[", "\\[", "]", "\\]", "#", "\\#", "<", "\\<").Replace(s)
-}
-
-// marks2md says how a tracker has gone: the count over the last
-// detailMarkDays, then the marked days by month, newest month first.
-func (v *viewer) marks2md(days map[string]bool) string {
-	if len(days) == 0 {
-		return "_Not marked yet. Fill a day on the Trackers tile._"
-	}
-	from := v.now.AddDate(0, 0, -(detailMarkDays - 1)).Format("2006-01-02")
-	recent := 0
-	byMonth := map[string][]string{}
-	for d := range days {
-		if d >= from && d <= v.day() {
-			recent++
-		}
-		byMonth[d[:7]] = append(byMonth[d[:7]], d)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Marked on %d of the last %d days, %s in all.\n\n", recent, detailMarkDays, plural(len(days), "day", "days"))
-	months := make([]string, 0, len(byMonth))
-	for m := range byMonth {
-		months = append(months, m)
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(months)))
-	for i, m := range months {
-		if i == 6 {
-			fmt.Fprintf(&b, "\n_%d earlier months not shown._\n", len(months)-i)
-			break
-		}
-		ds := byMonth[m]
-		sort.Strings(ds)
-		nums := make([]string, len(ds))
-		for k, d := range ds {
-			nums[k] = strings.TrimLeft(d[8:], "0")
-		}
-		t, _ := time.Parse("2006-01", m)
-		b.WriteString("- **" + t.Format("Jan 2006") + "**: " + strings.Join(nums, " ") + "\n")
-	}
-	return b.String()
-}
-
 // ─── Stale ──────────────────────────────────────────────────────────────────
 
 func (v *viewer) stale() (string, map[string]any, error) {
@@ -1273,13 +1059,36 @@ func (v *viewer) stale() (string, map[string]any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	// The tile is what there is to face now. A task that was just given a
+	// later day or month has been faced for the moment: it is left out until
+	// that day or month comes, when it is back with one more move to its
+	// name. `bujo stale` still lists every stale task.
 	l := v.newList("bujo-stale", modeDay, "Nothing is being put off", nil)
+	n := 0
 	for _, t := range tasks {
+		if v.ahead(t.Entry) {
+			continue
+		}
+		n++
 		l.add(t.Entry, 0, fmt.Sprintf("Open %s · on %s", plural(t.DaysOpen, "day", "days"), v.place(t.Entry)))
 	}
 	title := "Stale"
-	if len(tasks) > 0 {
-		title = fmt.Sprintf("Stale · %d to face", len(tasks))
+	if n > 0 {
+		title = fmt.Sprintf("Stale · %d to face", n)
 	}
 	return title, l.node(), nil
+}
+
+// ahead reports whether e sits on a day or month that has not come yet.
+// Someday is not ahead: it has no date that will bring it back.
+func (v *viewer) ahead(e model.Entry) bool {
+	switch {
+	case e.Scope == model.ScopeCollection:
+		return false
+	case e.Date != "":
+		return e.Date > v.day()
+	case e.Month != "":
+		return e.Month > v.month0()
+	}
+	return false
 }

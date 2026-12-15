@@ -394,7 +394,7 @@ func TestPluginViewsAndTapsThroughTheBinary(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Views) != 8 {
+	if len(m.Views) != 9 {
 		t.Fatalf("%d views", len(m.Views))
 	}
 	for _, v := range m.Views {
@@ -413,6 +413,25 @@ func TestPluginViewsAndTapsThroughTheBinary(t *testing.T) {
 	}
 	if _, _, code := run(t, dir, "", "conduit", "view", "nonsense"); code == 0 {
 		t.Error("an unknown view must be a protocol failure")
+	}
+
+	// A sheet view takes its arguments on stdin, and only says what a
+	// collection holds when asked for that collection.
+	ok(t, dir, "collection", "create", "Gifts", "--kind", "records")
+	ok(t, dir, "collection", "add", "Gifts", "--line", "who: Rex; what: A ball")
+	out, _, _ = run(t, dir, `{"protocol":1,"view":"collections","supports":["surface.sheet.v1"]}`, "conduit", "view", "collections")
+	has(t, out, `"sheet":{"args":{"name":"gifts"},"view":"collection"}`)
+	if strings.Contains(out, "A ball") {
+		t.Errorf("the collections tile shows a record:\n%s", out)
+	}
+	out, _, _ = run(t, dir, "", "conduit", "view", "collections")
+	if strings.Contains(out, `"sheet"`) || strings.Contains(out, "A ball") {
+		t.Errorf("without the capability the tile names a sheet or shows a record:\n%s", out)
+	}
+	out, _, _ = run(t, dir, `{"protocol":1,"view":"collection","args":{"name":"gifts"},"supports":["surface.sheet.v1"]}`, "conduit", "view", "collection")
+	has(t, out, `"title":"Gifts"`, `"subtitle":"who: Rex"`, `"collection_record_remove"`)
+	if _, _, code := run(t, dir, `{"protocol":1,"view":"today"}`, "conduit", "view", "collection"); code == 0 {
+		t.Error("a request naming another view must be a protocol failure")
 	}
 
 	// A tap: complete, recorded with origin tap, the views to redraw named.

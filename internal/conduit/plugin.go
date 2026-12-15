@@ -189,8 +189,13 @@ var (
 	dayViews        = []string{"today", "ritual", "month", "migration", "stale"}
 	monthViews      = []string{"month", "ritual", "migration", "stale"}
 	futureViews     = []string{"future", "ritual", "stale"}
-	collectionViews = []string{"collections", "stale"}
-	entryViews      = []string{"today", "ritual", "month", "future", "migration", "collections", "stale"}
+	collectionViews = []string{"collections", "collection", "stale"}
+	entryViews      = []string{"today", "ritual", "month", "future", "migration", "collections", "collection", "stale"}
+	// recordViews show a records collection: the index's count and its sheet.
+	recordViews = []string{"collections", "collection"}
+	// allViews is for a change to a collection itself: its name is written
+	// wherever one of its entries is pointed at.
+	allViews = []string{"ritual", "today", "month", "future", "migration", "trackers", "collections", "collection", "stale"}
 )
 
 // changedBy names the views that show any of the given entries' pages.
@@ -379,13 +384,42 @@ func Tools() []ToolDef {
 				"description": str("What it is for"),
 				"line":        str("Instead of name and kind: the collection as typed on a tile, a name, or `records:` or `tracker:` before it for those kinds"),
 			})}, "name", toolCollectionCreate},
-		{Tool{Name: "collection_add", Effect: "write", Changes: []string{"collections"},
+		{Tool{Name: "collection_add", Effect: "write", Changes: recordViews,
 			Description: "Add a record (a JSON object of fields) to a records collection. For a bullets collection use log with collection.",
 			InputSchema: obj(map[string]any{
 				"name":  str("Collection name"),
 				"entry": map[string]any{"type": "object", "description": "The record's fields"},
 				"line":  str("Instead of entry: the record as typed, `key: value; key: value`, or plain text (stored as text)"),
 			}, "name")}, "name", toolCollectionAdd},
+		{Tool{Name: "collection_record_edit", Effect: "write", Changes: recordViews,
+			Description: "Replace the fields of one record of a records collection. The record is named by its id (the `_id` collection_show prints, or a unique prefix of it).",
+			InputSchema: obj(map[string]any{
+				"name":  str("Collection name"),
+				"id":    str("The record's id"),
+				"entry": map[string]any{"type": "object", "description": "The record's new fields, all of them"},
+				"line":  str("Instead of entry: the record as typed, `key: value; key: value`, or plain text"),
+			}, "name", "id")}, "name", toolRecordEdit},
+		{Tool{Name: "collection_record_remove", Effect: "write", Changes: recordViews,
+			Description: "Remove one record from a records collection, by its id. The record is gone from the journal's files; the journal's git history still has it.",
+			InputSchema: obj(map[string]any{
+				"name": str("Collection name"),
+				"id":   str("The record's id"),
+			}, "name", "id")}, "name", toolRecordRemove},
+		{Tool{Name: "collection_rename", Effect: "write", Changes: allViews,
+			Description: "Give a collection a new name. Its entries, records or marks stay with it.",
+			InputSchema: obj(map[string]any{
+				"name": str("The collection's current name"),
+				"to":   str("Its new name"),
+			}, "name", "to")}, "name", toolCollectionRename},
+		{Tool{Name: "collection_describe", Effect: "write", Changes: recordViews,
+			Description: "Set what a collection is for: the line under its name in the index. An empty description clears it.",
+			InputSchema: obj(map[string]any{
+				"name":        str("Collection name"),
+				"description": str("What it is for"),
+			}, "name")}, "name", toolCollectionDescribe},
+		{Tool{Name: "collection_delete", Effect: "write", Changes: allViews,
+			Description: "Delete a collection and everything in it: its entries, records or marks. Nothing of it stays in the journal's files; the journal's git history still has it (`git revert` the delete's commit brings it back). Ask the owner before calling this.",
+			InputSchema: obj(map[string]any{"name": str("Collection name")}, "name")}, "name", toolCollectionDelete},
 		{Tool{Name: "collection_convert", Effect: "write", Changes: []string{"collections", "trackers"},
 			Description: "Turn a records collection of habits into trackers: one tracker per distinct name, marked on the days its records hold. The records collection is left as it is; run it again and nothing changes. Use dry_run first to see what it would make.",
 			InputSchema: obj(map[string]any{
@@ -395,7 +429,7 @@ func Tools() []ToolDef {
 				"name_field":  str("The record field naming each habit (default: name, habit, title, tracker or text)"),
 				"dates_field": str("The record field holding the days it was done (default: the one field that holds days)"),
 			}, "name")}, "name", toolCollectionConvert},
-		{Tool{Name: "track", Effect: "write", Changes: []string{"trackers", "collections"},
+		{Tool{Name: "track", Effect: "write", Changes: []string{"trackers", "collections", "collection"},
 			Description: "Mark a tracker's day: on true fills it, false clears it, left out toggles.",
 			InputSchema: obj(map[string]any{
 				"tracker": str("Tracker name"),
@@ -418,7 +452,7 @@ func Tools() []ToolDef {
 			Description: "Write the journal as Markdown files for Obsidian, to the configured export path.",
 			InputSchema: obj(map[string]any{"target": str("Directory to write to (default: obsidian_export_path from bujo config)")})}, "", toolExport},
 		{Tool{Name: "upgrade", Effect: "write", Changes: entryViews,
-			Description: "Convert a journal from the old single-file layout to the current one, in place, in one commit. Does nothing to a journal that is already current.",
+			Description: "Bring a journal up to date, in place: convert the old single-file layout to the current one, and give an id to every record written before records had ids. Does nothing to a journal that is already current.",
 			InputSchema: obj(map[string]any{})}, "", toolUpgrade},
 	}
 }
@@ -837,10 +871,93 @@ func toolCollectionAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if len(a.Entry) == 0 {
 		return nil, argErr("entry must be a non-empty object")
 	}
-	if err := p.Store.AddRecord(a.Name, a.Entry); err != nil {
+	rec, err := p.Store.AddRecord(a.Name, a.Entry)
+	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Added to " + a.Name + ".", Data: a.Entry}, nil
+	return &CallResult{Content: "Added to " + a.Name + ".", Data: rec}, nil
+}
+
+func toolRecordEdit(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	var a struct {
+		Name  string         `json:"name"`
+		ID    string         `json:"id"`
+		Entry map[string]any `json:"entry"`
+		Line  string         `json:"line"`
+	}
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := required("id", a.ID); err != nil {
+		return nil, err
+	}
+	var rec map[string]any
+	var err error
+	switch {
+	case a.Line != "" && len(a.Entry) > 0:
+		return nil, argErr("give entry or line, not both")
+	case a.Line != "":
+		rec, err = p.Store.EditRecordLine(a.Name, a.ID, a.Line)
+	case len(a.Entry) > 0:
+		rec, err = p.Store.EditRecord(a.Name, a.ID, a.Entry)
+	default:
+		return nil, argErr("entry must be a non-empty object")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &CallResult{Content: "Edited the record in " + a.Name + ".", Data: rec}, nil
+}
+
+func toolRecordRemove(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	var a struct{ Name, ID string }
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := required("id", a.ID); err != nil {
+		return nil, err
+	}
+	rec, err := p.Store.RemoveRecord(a.Name, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &CallResult{Content: "Removed the record from " + a.Name + ". The journal's git history still has it.", Data: rec}, nil
+}
+
+func toolCollectionRename(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	var a struct{ Name, To string }
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	meta, err := p.Store.RenameCollection(a.Name, a.To)
+	if err != nil {
+		return nil, err
+	}
+	return &CallResult{Content: fmt.Sprintf("Renamed to **%s**.", meta.Name), Data: meta}, nil
+}
+
+func toolCollectionDescribe(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	var a struct{ Name, Description string }
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	meta, err := p.Store.DescribeCollection(a.Name, a.Description)
+	if err != nil {
+		return nil, err
+	}
+	return &CallResult{Content: fmt.Sprintf("Described **%s**.", meta.Name), Data: meta}, nil
+}
+
+func toolCollectionDelete(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	var a struct{ Name string }
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	meta, err := p.Store.DeleteCollection(a.Name)
+	if err != nil {
+		return nil, err
+	}
+	return &CallResult{Content: fmt.Sprintf("Deleted the %s collection **%s**. The journal's git history still has it.", meta.Kind, meta.Name), Data: meta}, nil
 }
 
 func toolCollectionConvert(p *Plugin, raw json.RawMessage) (*CallResult, error) {
@@ -962,10 +1079,15 @@ func toolUpgrade(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if rep.Tidied > 0 {
 		tidied = fmt.Sprintf(" Tidied %d entries whose text repeated their own bullet or time.", rep.Tidied)
 	}
+	if rep.RecordIDs > 0 {
+		tidied += fmt.Sprintf(" Gave ids to %s.", plural(rep.RecordIDs, "record", "records"))
+	}
 	if rep.Already {
 		changed := []string{}
 		if rep.Tidied > 0 {
 			changed = entryViews
+		} else if rep.RecordIDs > 0 {
+			changed = recordViews
 		}
 		return &CallResult{Content: "This journal is already in the current layout." + tidied, Data: rep, Changed: changed}, nil
 	}

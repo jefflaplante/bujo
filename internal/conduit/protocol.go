@@ -4,7 +4,8 @@
 //
 //	bujo conduit manifest        → Manifest JSON on stdout
 //	bujo conduit call <tool>     → CallRequest JSON on stdin, CallResult JSON on stdout
-//	bujo conduit view <name>     → ViewResult JSON on stdout (a surface scene)
+//	bujo conduit view <name>     → ViewResult JSON on stdout (a surface scene);
+//	                               an optional ViewRequest JSON on stdin
 //
 // A tool-level failure (bad arguments, unknown id) is reported as
 // {"ok": false, "error": "..."} with exit status 0. A non-zero exit status
@@ -49,6 +50,24 @@ type View struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Title       string `json:"title"`
+	// Sheet marks a view that is opened from a row of another view and takes
+	// arguments, rather than being a tile of its own.
+	Sheet bool `json:"sheet,omitempty"`
+}
+
+// SheetCapability is what a gateway that opens sheets lists in a
+// ViewRequest's Supports.
+const SheetCapability = "surface.sheet.v1"
+
+// ViewRequest is what a newer Conduit writes on stdin for `view`. An older
+// one writes nothing, which reads as the zero request.
+type ViewRequest struct {
+	Protocol int    `json:"protocol"`
+	View     string `json:"view"`
+	// Args are the arguments of a sheet view, from the row that opened it.
+	Args map[string]any `json:"args,omitempty"`
+	// Supports names what the gateway can show beyond the first vocabulary.
+	Supports []string `json:"supports,omitempty"`
 }
 
 // CallRequest is what Conduit writes on stdin for `call`.

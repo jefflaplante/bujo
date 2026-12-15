@@ -477,7 +477,7 @@ func TestCollectionsRecordsAndTrackers(t *testing.T) {
 	if _, err := s.CreateCollection("Habits", "calendar", ""); err == nil {
 		t.Error("an unknown kind was accepted")
 	}
-	if err := s.AddRecord("Birthdays", map[string]any{"name": "Rex", "date": "January 1"}); err != nil {
+	if _, err := s.AddRecord("Birthdays", map[string]any{"name": "Rex", "date": "January 1"}); err != nil {
 		t.Fatal(err)
 	}
 	meta := must(s.Collection("birthdays"))(t)
@@ -485,7 +485,7 @@ func TestCollectionsRecordsAndTrackers(t *testing.T) {
 		t.Errorf("%d records, want 1", len(p.Records))
 	}
 	must(s.CreateCollection("Home projects", model.KindBullets, "Around the house"))(t)
-	if err := s.AddRecord("Home projects", map[string]any{"a": 1}); err == nil {
+	if _, err := s.AddRecord("Home projects", map[string]any{"a": 1}); err == nil {
 		t.Error("a record was added to a bullets collection")
 	}
 

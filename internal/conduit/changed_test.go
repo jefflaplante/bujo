@@ -3,27 +3,56 @@ package conduit
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/jefflaplante/bujo/internal/model"
 	"github.com/jefflaplante/bujo/internal/store"
 )
 
-// drawAll draws every view and returns each as JSON, to compare.
-func (f *fixture) drawAll(t *testing.T) map[string]string {
+// slugs lists the journal's collections.
+func (f *fixture) slugs(t *testing.T) []string {
+	t.Helper()
+	idx, err := f.p.Store.Collections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, c := range idx.Collections {
+		out = append(out, c.Slug)
+	}
+	return out
+}
+
+// drawAll draws every view and returns each as JSON, to compare. The
+// collection view is drawn once for each of the given collections: every
+// sheet that could be open.
+func (f *fixture) drawAll(t *testing.T, slugs []string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, v := range views() {
-		res, err := f.p.View(v.Name)
-		if err != nil || !res.OK {
-			t.Fatalf("view %s: %v %v", v.Name, err, res)
+		reqs := []ViewRequest{{View: v.Name, Supports: []string{SheetCapability}}}
+		if v.Sheet {
+			reqs = nil
+			for _, slug := range slugs {
+				reqs = append(reqs, ViewRequest{View: v.Name, Args: map[string]any{"name": slug}, Supports: []string{SheetCapability}})
+			}
 		}
-		raw, err := json.Marshal(res)
-		if err != nil {
-			t.Fatal(err)
+		for _, req := range reqs {
+			res, err := f.p.Draw(req)
+			if err != nil || !res.OK {
+				t.Fatalf("view %s: %v %v", v.Name, err, res)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[v.Name] += string(raw)
 		}
-		out[v.Name] = string(raw)
 	}
 	return out
 }
@@ -40,6 +69,9 @@ func staleFixture(t *testing.T) *fixture {
 	f.add(t, "old-future", store.AddSpec{Text: "Learn the projects.alpha codebase", Scope: model.ScopeFuture})
 	f.add(t, "old-col", store.AddSpec{Text: "Sand the shed door", Collection: "Home projects"})
 	f.now = morning
+	f.call(t, "collection_create", map[string]any{"name": "Gifts given", "kind": "records"})
+	res := f.call(t, "collection_add", map[string]any{"name": "Gifts given", "line": "who: Rex; what: A ball"})
+	f.ids["gift"] = store.RecordID(res.Data.(map[string]any))
 	return f
 }
 
@@ -97,6 +129,22 @@ func TestChangedNamesEveryViewThatChanged(t *testing.T) {
 			f.call(t, "collection_add", map[string]any{"name": "Habit log", "entry": map[string]any{"habit": "Read", "days": []any{"2026-12-01"}}})
 			return map[string]any{"name": "Habit log"}
 		}},
+		{"collection_record_edit", func(t *testing.T, f *fixture) map[string]any {
+			return map[string]any{"name": "Gifts given", "id": f.ids["gift"], "line": "who: Rex; what: A rope"}
+		}},
+		{"collection_record_remove", func(t *testing.T, f *fixture) map[string]any {
+			return map[string]any{"name": "Gifts given", "id": f.ids["gift"]}
+		}},
+		{"collection_rename", fixed(map[string]any{"name": "Home projects", "to": "House"})},
+		{"collection_rename", fixed(map[string]any{"name": "Walk Rex", "to": "Walk the dog"})},
+		{"collection_describe", fixed(map[string]any{"name": "Home projects", "description": "Jobs around the house"})},
+		{"collection_delete", fixed(map[string]any{"name": "Home projects"})},
+		{"collection_delete", fixed(map[string]any{"name": "Walk Rex"})},
+		{"collection_delete", fixed(map[string]any{"name": "Gifts given"})},
+		{"upgrade", func(t *testing.T, f *fixture) map[string]any {
+			f.stripRecordIDs(t, "gifts-given")
+			return map[string]any{}
+		}},
 		{"future_complete", id("old-future")},
 		{"pull", with("old-future", map[string]any{"to": "today"})},
 		{"pull", with("old-future", map[string]any{"to": "month"})},
@@ -120,12 +168,13 @@ func TestChangedNamesEveryViewThatChanged(t *testing.T) {
 			t.Parallel()
 			f := staleFixture(t)
 			args := c.args(t, f)
-			before := f.drawAll(t)
+			slugs := f.slugs(t)
+			before := f.drawAll(t, slugs)
 			res := f.try(t, c.tool, args)
 			if !res.OK {
 				t.Fatalf("%s %v: %s", c.tool, args, res.Error)
 			}
-			after := f.drawAll(t)
+			after := f.drawAll(t, slugs)
 			var missing []string
 			for v := range after {
 				if after[v] != before[v] && !containsStr(res.Changed, v) {
@@ -160,4 +209,72 @@ func TestCancelFromTheStaleTile(t *testing.T) {
 			t.Fatalf("struck task still on the Stale tile: %v", r)
 		}
 	}
+}
+
+// TestStaleTileDropsATaskPutOff: a stale task moved to tomorrow or to next
+// month leaves the Stale tile, and is back on it when its day has come.
+func TestStaleTileDropsATaskPutOff(t *testing.T) {
+	f := staleFixture(t)
+	onTile := func(text string) bool {
+		_, root := f.scene(t, "stale")
+		for _, r := range rows(findList(root, "bujo-stale")) {
+			if r["title"] == text {
+				return true
+			}
+		}
+		return false
+	}
+	if !onTile("Fix the garden gate") || !onTile("Sort the photo backup") {
+		t.Fatal("the fixture's old tasks are not on the Stale tile")
+	}
+	res := f.call(t, "migrate", map[string]any{"id": f.ids["old-day"], "to": "tomorrow"})
+	if !containsStr(res.Changed, "stale") {
+		t.Fatalf("changed %v lacks stale", res.Changed)
+	}
+	f.call(t, "schedule", map[string]any{"id": f.ids["old-month"], "month": "next"})
+	if onTile("Fix the garden gate") {
+		t.Error("a task moved to tomorrow is still on the Stale tile")
+	}
+	if onTile("Sort the photo backup") {
+		t.Error("a task scheduled for next month is still on the Stale tile")
+	}
+	if !onTile("Learn the projects.alpha codebase") {
+		t.Error("a someday task left the Stale tile")
+	}
+	f.now = f.now.AddDate(0, 0, 1)
+	if !onTile("Fix the garden gate") {
+		t.Error("the task is not back on the Stale tile on its day")
+	}
+}
+
+// stripRecordIDs rewrites a records collection as one written before
+// records had ids.
+func (f *fixture) stripRecordIDs(t *testing.T, slug string) {
+	t.Helper()
+	path := filepath.Join(f.p.Store.Dir, "collections", slug+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page map[string]any
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	recs, _ := page["records"].([]any)
+	for _, r := range recs {
+		delete(r.(map[string]any), store.RecordIDKey)
+	}
+	out, err := json.MarshalIndent(page, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-C", f.p.Store.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "test: records without ids").Run(); err != nil {
+		t.Fatal(err)
+	}
+	// A store reads each file once: start again from what is on disk.
+	f.p.Store = store.New(f.p.Store.Dir)
+	f.p.Store.Now = func() time.Time { return f.now }
 }

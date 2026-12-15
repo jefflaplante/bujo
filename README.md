@@ -139,6 +139,11 @@ bujo track "Walk Rex"                                  # toggle today
 bujo collection add Birthdays --entry '{"name":"Rex","date":"January 1"}'
 bujo collection add Birthdays --line 'name: Acme; date: January 1'   # the same, typed
 bujo collection create --line 'records: Gifts'                  # a kind before the name
+bujo collection record_edit Birthdays --id 3fa9 --line 'name: Acme; date: January 2'
+bujo collection record_remove Birthdays --id 3fa9      # gone from the files, kept in git history
+bujo collection rename Gifts --to "Gift ideas"
+bujo collection describe Gifts --description "For the holidays"
+bujo collection delete Gifts                           # everything in it; git revert brings it back
 bujo collection convert Habits --to tracker --dry-run   # records of habits into trackers
 ```
 
@@ -152,7 +157,9 @@ bujo upgrade                       # convert a journal from the old single-file 
 
 A journal written by an older bujo (one `daily.json`) must be upgraded
 once; every other command says so. The upgrade is one commit and running
-it again changes nothing.
+it again changes nothing. On an up-to-date journal `bujo upgrade` also
+gives every record of a records collection the id (`_id`) that editing
+and removing one record needs.
 
 ## Data Directory
 
