@@ -1274,13 +1274,36 @@ func (v *viewer) stale() (string, map[string]any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	// The tile is what there is to face now. A task that was just given a
+	// later day or month has been faced for the moment: it is left out until
+	// that day or month comes, when it is back with one more move to its
+	// name. `bujo stale` still lists every stale task.
 	l := v.newList("bujo-stale", modeDay, "Nothing is being put off", nil)
+	n := 0
 	for _, t := range tasks {
+		if v.ahead(t.Entry) {
+			continue
+		}
+		n++
 		l.add(t.Entry, 0, fmt.Sprintf("Open %s · on %s", plural(t.DaysOpen, "day", "days"), v.place(t.Entry)))
 	}
 	title := "Stale"
-	if len(tasks) > 0 {
-		title = fmt.Sprintf("Stale · %d to face", len(tasks))
+	if n > 0 {
+		title = fmt.Sprintf("Stale · %d to face", n)
 	}
 	return title, l.node(), nil
+}
+
+// ahead reports whether e sits on a day or month that has not come yet.
+// Someday is not ahead: it has no date that will bring it back.
+func (v *viewer) ahead(e model.Entry) bool {
+	switch {
+	case e.Scope == model.ScopeCollection:
+		return false
+	case e.Date != "":
+		return e.Date > v.day()
+	case e.Month != "":
+		return e.Month > v.month0()
+	}
+	return false
 }

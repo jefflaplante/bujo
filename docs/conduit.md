@@ -121,7 +121,7 @@ Eight views, each meant to be a tile. In ritual order:
 | `migration` | Last month's tasks that still have no mark. One line once last month is settled. |
 | `trackers` | A row of squares per tracker for the last 15 days, then a "New tracker" line. |
 | `collections` | The index of every collection with a "New collection" line; each row opens to the collection (its page, its newest 30 records, or a tracker's marks by month). Then, for up to eight bullets or records collections, their open entries (or newest three records) and a line to add to them. |
-| `stale` | Open tasks first logged many days ago or migrated many times. |
+| `stale` | Open tasks first logged many days ago or migrated many times, except those now sitting on a later day or month: they come back when that date arrives. The `stale` tool and `bujo stale` list them all. |
 
 A marked row stays on its page with its glyph: `bujo-done`, `bujo-migrated`
 (with "→ Dec 16" where the copy went), `bujo-scheduled`, `bujo-struck`.

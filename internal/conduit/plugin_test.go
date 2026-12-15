@@ -990,8 +990,28 @@ func TestTrackersCollectionsAndStaleViews(t *testing.T) {
 	if title != "Stale · 1 to face" {
 		t.Errorf("title %q", title)
 	}
-	if r := row(t, findList(root, "bujo-stale"), f.ids["bulb"]); r["badge"] != "3×" || r["subtitle"] != "Open 0 days · on today" {
+	stale := findList(root, "bujo-stale")
+	if r := row(t, stale, f.ids["bulb"]); r["badge"] != "3×" || r["subtitle"] != "Open 0 days · on today" {
 		t.Errorf("stale row: %v", r)
+	}
+
+	// Sent to tomorrow, the task has been faced for today: the tile lets it
+	// go, and has it back when tomorrow comes. The stale
+	// tool lists it all along.
+	tomorrow := morning.AddDate(0, 0, 1)
+	f.call(t, "schedule", map[string]any{"id": f.ids["bulb"], "date": tomorrow.Format("2006-01-02")})
+	title, root = f.scene(t, "stale")
+	if got := rows(findList(root, "bujo-stale")); title != "Stale" || len(got) != 0 {
+		t.Errorf("after the send to tomorrow: %q %v", title, got)
+	}
+	if res := f.call(t, "stale", map[string]any{"days": 0, "migrations": 3}); !strings.Contains(res.Content, "Replace the hallway bulb") {
+		t.Errorf("the stale tool lost the moved task: %s", res.Content)
+	}
+	f.now = tomorrow
+	title, root = f.scene(t, "stale")
+	got := rows(findList(root, "bujo-stale"))
+	if title != "Stale · 1 to face" || len(got) != 1 {
+		t.Errorf("the day after: %q %v", title, got)
 	}
 }
 
