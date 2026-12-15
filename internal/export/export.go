@@ -550,7 +550,7 @@ func renderRecords(records []map[string]any) string {
 	var headers []string
 	for _, entry := range records {
 		for k := range entry {
-			if !headerSet[k] {
+			if k != store.RecordIDKey && !headerSet[k] {
 				headerSet[k] = true
 				headers = append(headers, k)
 			}

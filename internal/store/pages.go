@@ -97,24 +97,6 @@ func (s *Store) CollectionPage(meta *model.CollectionMeta) (*model.Page, error) 
 	return s.page(meta.File)
 }
 
-// AddRecord adds a freeform record to a records collection.
-func (s *Store) AddRecord(name string, record map[string]any) error {
-	meta, err := s.Collection(name)
-	if err != nil {
-		return err
-	}
-	if meta.Kind != model.KindRecords {
-		return fmt.Errorf("collection %q holds %s: add to it with log", meta.Name, meta.Kind)
-	}
-	p, err := s.page(meta.File)
-	if err != nil {
-		return err
-	}
-	p.Records = append(p.Records, record)
-	s.touch(meta.File)
-	return s.commit("collection: add record to " + meta.Name)
-}
-
 // ─── Trackers ───────────────────────────────────────────────────────────────
 
 func (s *Store) trackers() (*model.TrackersFile, error) {

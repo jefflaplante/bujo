@@ -64,7 +64,7 @@ func habits(t *testing.T, s *Store, recs ...map[string]any) {
 		t.Fatal(err)
 	}
 	for _, r := range recs {
-		if err := s.AddRecord("Habit log", r); err != nil {
+		if _, err := s.AddRecord("Habit log", r); err != nil {
 			t.Fatal(err)
 		}
 	}

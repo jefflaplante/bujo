@@ -151,7 +151,10 @@ type UpgradeReport struct {
 	// type or held their own @time, as lines typed into the old layout
 	// kept them, and lost them. It runs on every upgrade, so it repairs a
 	// journal upgraded before it existed.
-	Tidied      int `json:"tidied"`
+	Tidied int `json:"tidied"`
+	// RecordIDs counts records that were given an id (records.go). Like
+	// Tidied it runs on every upgrade.
+	RecordIDs   int `json:"record_ids"`
 	Entries     int `json:"entries"`
 	Copies      int `json:"migrated_copies"`
 	Future      int `json:"future"`
@@ -161,8 +164,9 @@ type UpgradeReport struct {
 
 // Upgrade converts a journal with the single daily.json to the current
 // layout, in place and in one commit, then tidies the text of its entries
-// (Tidy) in a second. A journal already in the current layout is only
-// tidied, so running it again is harmless.
+// (Tidy) in a second and gives every record an id (EnsureRecordIDs) in a
+// third. A journal already in the current layout only gets the last two,
+// so running it again is harmless.
 //
 // An old task that was migrated carried a list of its moves. Each move
 // becomes a `migrated` copy on the day it left, and the entry itself, with
@@ -179,6 +183,9 @@ func (s *Store) Upgrade() (*UpgradeReport, error) {
 		return nil, err
 	}
 	rep.Tidied = n
+	if rep.RecordIDs, err = s.EnsureRecordIDs(); err != nil {
+		return nil, err
+	}
 	return rep, nil
 }
 
@@ -318,6 +325,12 @@ func (s *Store) upgradeLayout() (*UpgradeReport, error) {
 		idx.Collections = append(idx.Collections, model.CollectionMeta{
 			Name: c.Name, Slug: slug, Kind: model.KindRecords, Description: c.Description, File: c.File, Created: c.Created,
 		})
+		// Records get their ids here, in the layout's own commit.
+		for _, r := range old.Entries {
+			if r != nil && RecordID(r) == "" {
+				r[RecordIDKey] = newID()
+			}
+		}
 		s.files[c.File] = &model.Page{Name: c.Name, Kind: model.KindRecords, Entries: []model.Entry{}, Records: old.Entries}
 		s.touch(c.File)
 		rep.Collections++
