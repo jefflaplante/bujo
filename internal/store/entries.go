@@ -334,7 +334,9 @@ func (s *Store) Hops(e model.Entry) int {
 }
 
 // copyTo marks the original with status, writes an open copy on the page
-// place describes and commits. It returns the original and the copy.
+// place describes and commits. It returns the original and the copy. An
+// entry that is already on that page is refused, unless it is given new
+// words: then they replace the old ones and no copy is made.
 func (s *Store) copyTo(id, action string, status model.EntryStatus, rewrite string, check func(e model.Entry) error, place func(c *model.Entry) error) (*model.Entry, *model.Entry, error) {
 	e, rel, err := s.find(id)
 	if err != nil {
@@ -356,7 +358,17 @@ func (s *Store) copyTo(id, action string, status model.EntryStatus, rewrite stri
 		return nil, nil, err
 	}
 	if c.Page() == e.Page() {
-		return nil, nil, fmt.Errorf("%s %s is already on that page", e.Type, e.ID)
+		if rewrite == "" || rewrite == e.Text {
+			return nil, nil, fmt.Errorf("%s %s is already on that page", e.Type, e.ID)
+		}
+		// Written out again on the page it is already on: there is
+		// nowhere to copy it to, so the words change where it stands.
+		before := *e
+		after, err := s.change(id, "rewrite", func(e *model.Entry) error {
+			e.Text = rewrite
+			return nil
+		})
+		return &before, after, err
 	}
 	from := e.Status
 	e.Status = status

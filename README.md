@@ -111,6 +111,7 @@ bujo migrate 7d1f --rewrite "Buy an E27 bulb and fit it"
 ```
 
 That cost is deliberate; `bujo config set --rewrite-after 0` turns it off.
+Rewriting a task onto the page it is already on changes its words in place.
 Nothing rolls over by itself.
 
 ### Reflection

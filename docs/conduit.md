@@ -130,7 +130,7 @@ in the same order.
 | `month` | `migrate` to this month's task page | last month's tasks |
 | `later` | `schedule`, with a menu of when (`options`: next week, the next three months, someday) | open tasks |
 | `strike` | `cancel` | anything not yet marked |
-| `rewrite` | `migrate` with `rewrite: "{{input.text}}"` | a task migrated `rewrite_after` times; it replaces the move |
+| `rewrite` | `migrate` with `rewrite: "{{input.text}}"` | a task migrated `rewrite_after` times; it replaces the move. A task already on the page it would move to keeps its place and takes the new words |
 | `task` | `edit` with type task | notes |
 | `pull` | `pull` to today | due future items, the month's tasks |
 | `pullmonth`, `push` | `pull` to the month, `schedule` with month `+1` | future log items |

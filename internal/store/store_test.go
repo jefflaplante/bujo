@@ -299,6 +299,15 @@ func TestMigrateAsksForARewriteAfterThreeMoves(t *testing.T) {
 		t.Fatalf("rewritten move: %+v %v", c, err)
 	}
 
+	// Rewritten on the page it is already on: new words, no new copy.
+	_, same, err := s.Migrate(c.ID, MigrateSpec{ToDate: yesterday, Rewrite: "Fit the E27 bulb"})
+	if err != nil || same.ID != c.ID || same.Text != "Fit the E27 bulb" || same.Status != model.StatusOpen || s.Hops(*same) != 4 {
+		t.Fatalf("rewrite in place: %+v %v", same, err)
+	}
+	if _, _, err := s.Migrate(c.ID, MigrateSpec{ToDate: yesterday, Rewrite: "Fit the E27 bulb"}); err == nil {
+		t.Error("the same words on the same page were taken as a change")
+	}
+
 	cfg := must(s.LoadConfig())(t)
 	zero := 0
 	cfg.RewriteAfter = &zero
