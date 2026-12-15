@@ -109,6 +109,44 @@ func marksOf(w string) ([]string, bool) {
 	return sigs, len(sigs) > 0
 }
 
+// tidyText takes off the start of an entry's text the bullet of the
+// entry's own type ("o" before an event's words, "." before a task's), and
+// drops an @HH:MM word equal to its time: both say again what the entry
+// already says. A text of one word is kept whole, and so is a text with
+// nothing to take off.
+func tidyText(text string, typ model.EntryType, at string) string {
+	words := strings.Fields(text)
+	if len(words) < 2 {
+		return text
+	}
+	kept, cut := make([]string, 0, len(words)), false
+	for i, w := range words {
+		switch {
+		case i == 0 && bulletOf[w] == typ:
+			cut = true
+		case at != "" && timeToken.MatchString(w) && sameTime(w[1:], at):
+			cut = true
+		default:
+			kept = append(kept, w)
+		}
+	}
+	if !cut || len(kept) == 0 {
+		return text
+	}
+	return strings.Join(kept, " ")
+}
+
+// sameTime reports whether a typed H:MM or HH:MM is the HH:MM at.
+func sameTime(typed, at string) bool {
+	t, err := time.Parse("15:04", typed)
+	if err != nil {
+		if t, err = time.Parse("3:04", typed); err != nil {
+			return false
+		}
+	}
+	return t.Format("15:04") == at
+}
+
 // Reflection is the spec of one line about a day or a month: a note
 // tagged `reflection`, with the signifiers its line starts with.
 func Reflection(line string) AddSpec {

@@ -30,6 +30,16 @@ restart Conduit:
 }]}
 ```
 
+Upgrading from bujo v0.1.0 and a Conduit v0.32 entry:
+
+1. Run `bujo upgrade` once. It converts the journal to the current layout
+   (bujo v0.1.0 cannot read it afterwards) and takes off each entry's text
+   the bullet and time typed into it (`o Standup @09:30` becomes the event
+   `Standup` at 09:30). Running it again is harmless.
+2. A v0.32 entry lists only `today` and `stale` and has no `page`. Replace
+   it with the one above, then `conduit config accept` and restart: the
+   Journal page is made and the two existing tiles move onto it.
+
 ## The `conduit` command
 
 Conduit runs bujo once per request and reads one JSON document from stdout:
@@ -49,6 +59,9 @@ bujo conduit view today                   # today's log as a Conduit scene
   id, a task that is not open, a task that must be rewritten). A non-zero
   exit means something broke.
 - `changed` names the views a call changed, so Conduit redraws their tiles.
+  Stale lists open tasks of every scope, so every change to a task names
+  it. `TestChangedNamesEveryViewThatChanged` draws every view before and
+  after each write tool and fails on a view that changed unnamed.
 - The call's `context.origin` (`agent`, `tap` or `cli`) is recorded on every
   change in `events/YYYY.jsonl`; `bujo stats` counts changes by origin.
 

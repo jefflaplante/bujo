@@ -183,11 +183,12 @@ var (
 	statuses = []string{"open", "completed", "migrated", "scheduled", "cancelled", "logged"}
 )
 
-// View sets a change can affect.
+// View sets a change can affect. Stale lists open tasks of every scope, so
+// a change to any task can change it.
 var (
 	dayViews        = []string{"today", "ritual", "month", "migration", "stale"}
 	monthViews      = []string{"month", "ritual", "migration", "stale"}
-	futureViews     = []string{"future", "ritual"}
+	futureViews     = []string{"future", "ritual", "stale"}
 	collectionViews = []string{"collections", "stale"}
 	entryViews      = []string{"today", "ritual", "month", "future", "migration", "collections", "stale"}
 )
@@ -383,7 +384,7 @@ func Tools() []ToolDef {
 				"name":  str("Collection name"),
 				"entry": map[string]any{"type": "object", "description": "The record's fields"},
 			}, "name", "entry")}, "name", toolCollectionAdd},
-		{Tool{Name: "track", Effect: "write", Changes: []string{"trackers"},
+		{Tool{Name: "track", Effect: "write", Changes: []string{"trackers", "collections"},
 			Description: "Mark a tracker's day: on true fills it, false clears it, left out toggles.",
 			InputSchema: obj(map[string]any{
 				"tracker": str("Tracker name"),
@@ -866,11 +867,19 @@ func toolUpgrade(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	tidied := ""
+	if rep.Tidied > 0 {
+		tidied = fmt.Sprintf(" Tidied %d entries whose text repeated their own bullet or time.", rep.Tidied)
+	}
 	if rep.Already {
-		return &CallResult{Content: "This journal is already in the current layout.", Data: rep, Changed: []string{}}, nil
+		changed := []string{}
+		if rep.Tidied > 0 {
+			changed = entryViews
+		}
+		return &CallResult{Content: "This journal is already in the current layout." + tidied, Data: rep, Changed: changed}, nil
 	}
 	content := fmt.Sprintf("Upgraded: %d entries in %d months (%d migrated copies written out), %d future items, %d collections.",
-		rep.Entries, rep.Months, rep.Copies, rep.Future, rep.Collections)
+		rep.Entries, rep.Months, rep.Copies, rep.Future, rep.Collections) + tidied
 	return &CallResult{Content: content, Data: rep}, nil
 }
 
