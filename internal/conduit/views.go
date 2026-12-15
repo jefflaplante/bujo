@@ -225,6 +225,7 @@ const (
 	modeMigration              // last month's undecided tasks
 	modeCollection             // a collection's page
 	modeRead                   // shown, nothing offered
+	modeReflection             // the lines about a day: struck or marked, nothing else
 )
 
 // offer is what one row offers.
@@ -249,6 +250,9 @@ func (v *viewer) offers(e model.Entry, m mode, hops int) offer {
 			return o
 		}
 		return offer{} // migrated or scheduled: the open copy is elsewhere
+	}
+	if m == modeReflection {
+		return offer{trailing: []string{actStrike}, menu: true}
 	}
 	if m == modeFuture {
 		return offer{leading: []string{actPullMonth}, trailing: []string{actPush, actStrike}, menu: true}
@@ -757,18 +761,26 @@ func (v *viewer) eveningScene(todays []model.Entry, open int) (string, map[strin
 	decided := len(tasks) - open
 	l := v.newList("bujo-ritual-evening", modeDay, "No tasks today", tasks)
 	l.maxRows = 20
-	l.compose = composeLine("One line about today", "reflect", map[string]any{"text": "{{input.text}}"})
+	// What has been written about the day, as the notes they are, over the
+	// line the next one is typed into.
+	var lines []model.Entry
+	for _, e := range todays {
+		if e.Type == model.TypeNote && containsStr(e.Tags, "reflection") && e.Status != model.StatusCancelled {
+			lines = append(lines, e)
+		}
+	}
+	r := v.newList("bujo-ritual-reflection", modeReflection, "", lines)
+	for _, it := range r.items {
+		delete(it.(map[string]any), "subtitle") // the tag says nothing here
+	}
+	r.compose = composeLine("One line about today", "reflect", map[string]any{"text": "{{input.text}}"})
 	// A reflection is a note whatever it starts with.
-	l.compose["icon"] = "bujo-note"
+	r.compose["icon"] = "bujo-note"
 	kids := []any{
 		text(fmt.Sprintf("%d of %d decided", decided, len(tasks)), "title"),
 		text("Every open task gets a mark before the day closes. Nothing rolls over by itself.", "caption"),
 		l.node(),
-	}
-	for _, e := range todays {
-		if e.Type == model.TypeNote && containsStr(e.Tags, "reflection") && e.Status != model.StatusCancelled {
-			kids = append(kids, text("“"+clip(e.Text, 400)+"”", "body"))
-		}
+		r.node(),
 	}
 	if open == 0 {
 		kids = append(kids, button("day-close", "Close the day", "review_close", map[string]any{"kind": model.ReviewDay}))

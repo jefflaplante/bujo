@@ -361,7 +361,7 @@ func Tools() []ToolDef {
 				"force":      boolean("Close although tasks are undecided"),
 			})}, "", toolReviewClose},
 		{Tool{Name: "reflect", Effect: "write", Changes: []string{"today", "ritual", "month"},
-			Description: "Write one line about a day (default today) or a month: a note tagged reflection. It does not close the day; review_close does.",
+			Description: "Write one line about a day (default today) or a month: a note tagged reflection. * ! ? at its start are signifiers, as in log. It does not close the day; review_close does.",
 			InputSchema: obj(map[string]any{
 				"text":  str("The reflection"),
 				"date":  str("The day (" + dateArg + "; default today)"),
@@ -645,7 +645,7 @@ func toolReflect(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if err := required("text", a.Text); err != nil {
 		return nil, err
 	}
-	spec := store.AddSpec{Type: model.TypeNote, Text: strings.TrimSpace(a.Text), Tags: []string{"reflection"}}
+	spec := store.Reflection(a.Text)
 	if a.Month != "" {
 		m, err := p.resolveMonth(a.Month, "")
 		if err != nil {

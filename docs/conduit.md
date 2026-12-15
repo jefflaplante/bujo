@@ -100,7 +100,7 @@ Eight views, each meant to be a tile. In ritual order:
 
 | View | Shows |
 |---|---|
-| `ritual` | Until the day is set: tasks carried from earlier days, items due from the future log, the month's tasks not yet on a day, today so far, and the "Day is set" button. From `evening_from` (default 17:00) until the day is closed: today's tasks with "n of m decided", a line for the reflection and "Close the day". Otherwise one line. |
+| `ritual` | Until the day is set: tasks carried from earlier days, items due from the future log, the month's tasks not yet on a day, today so far, and the "Day is set" button. From `evening_from` (default 17:00) until the day is closed: today's tasks with "n of m decided", the lines written about the day with a line to add one, and "Close the day". Otherwise one line. |
 | `today` | Today's log in the order it was written, nested entries under their parent, with the capture line. |
 | `month` | The month's theme and focus, the events still to come, the month's task page, the goals. |
 | `future` | One list per month ahead, then someday. |
@@ -142,6 +142,9 @@ The capture line is the list's `compose`, calling `log` with
 `{"text": "{{input.text}}"}` (on the month page with `scope: month`, on a
 collection with `collection`). The evening's line calls `reflect` and
 carries `icon: bujo-note`: a reflection is a note whatever it starts with.
+`*`, `!` and `?` at its start are still its signifiers, and are taken out
+of its words (`store.ParseMarked`). The lines written so far are the rows
+of that list (`bujo-ritual-reflection`): notes that can be struck or marked.
 Buttons are `action` nodes with a `plugin`
 handler: "Day is set" and "Close the day" call `review_close`, a tracker
 square calls `track` with its day.

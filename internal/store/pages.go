@@ -379,7 +379,8 @@ func (s *Store) CloseReview(kind, key, reflection string, force bool) (*model.Re
 	r := model.Review{Kind: kind, Key: st.Key, ClosedAt: s.nowUTC(),
 		Forced: kind != model.ReviewMorning && len(st.Undecided) > 0}
 	if reflection = strings.TrimSpace(reflection); reflection != "" {
-		spec := AddSpec{Type: model.TypeNote, Text: reflection, Tags: []string{"reflection"}, Date: st.Key}
+		spec := Reflection(reflection)
+		spec.Date = st.Key
 		if kind == model.ReviewMonth {
 			spec.Scope, spec.Date, spec.Month = model.ScopeMonth, "", st.Key
 		}

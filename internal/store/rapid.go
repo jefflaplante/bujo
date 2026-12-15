@@ -34,31 +34,9 @@ var signifierOf = map[rune]string{'*': model.SigPriority, '!': model.SigInspirat
 // the line ("*!" is two signifiers), so "order paper" is a task and not an
 // event. @HH:MM and #tag words are taken out of the text.
 func ParseRapid(line string) AddSpec {
-	a := AddSpec{Type: model.TypeTask}
-	words := strings.Fields(line)
-	bullet := false
-lead:
-	for len(words) > 0 {
-		w := words[0]
-		if t, ok := bulletOf[w]; ok && !bullet && len(words) > 1 {
-			a.Type, bullet = t, true
-			words = words[1:]
-			continue
-		}
-		var sigs []string
-		for _, r := range w {
-			sig, ok := signifierOf[r]
-			if !ok {
-				break lead
-			}
-			sigs = append(sigs, sig)
-		}
-		if len(words) == 1 {
-			break
-		}
-		a.Signifiers = append(a.Signifiers, sigs...)
-		words = words[1:]
-	}
+	a := AddSpec{}
+	var words []string
+	a.Type, a.Signifiers, words = lead(strings.Fields(line), "")
 	kept := words[:0]
 	for _, w := range words {
 		switch {
@@ -75,5 +53,66 @@ lead:
 		}
 	}
 	a.Text = strings.Join(kept, " ")
+	return a
+}
+
+// ParseMarked reads a line whose bullet is already decided, such as the
+// evening's line about the day, which is a note whatever it starts with.
+// Signifiers at its start are read as in ParseRapid, and so is the bullet
+// of its own type ("- " before a note); any other bullet, and every @time
+// and #tag, stays in the text as written.
+func ParseMarked(line string, typ model.EntryType) AddSpec {
+	a := AddSpec{}
+	var words []string
+	a.Type, a.Signifiers, words = lead(strings.Fields(line), typ)
+	a.Text = strings.Join(words, " ")
+	return a
+}
+
+// lead takes the bullet and the signifiers off the start of a line's
+// words. fixed is the type of a line that has one already: only that
+// type's bullet is read as a bullet. The last word is always text.
+func lead(words []string, fixed model.EntryType) (model.EntryType, []string, []string) {
+	typ := fixed
+	if typ == "" {
+		typ = model.TypeTask
+	}
+	var marks []string
+	bullet := false
+	for len(words) > 1 {
+		w := words[0]
+		if t, ok := bulletOf[w]; ok && !bullet && (fixed == "" || t == fixed) {
+			typ, bullet = t, true
+			words = words[1:]
+			continue
+		}
+		sigs, ok := marksOf(w)
+		if !ok {
+			break
+		}
+		marks = append(marks, sigs...)
+		words = words[1:]
+	}
+	return typ, marks, words
+}
+
+// marksOf reads a word made of signifier characters only ("*", "*!").
+func marksOf(w string) ([]string, bool) {
+	var sigs []string
+	for _, r := range w {
+		sig, ok := signifierOf[r]
+		if !ok {
+			return nil, false
+		}
+		sigs = append(sigs, sig)
+	}
+	return sigs, len(sigs) > 0
+}
+
+// Reflection is the spec of one line about a day or a month: a note
+// tagged `reflection`, with the signifiers its line starts with.
+func Reflection(line string) AddSpec {
+	a := ParseMarked(line, model.TypeNote)
+	a.Tags = []string{"reflection"}
 	return a
 }

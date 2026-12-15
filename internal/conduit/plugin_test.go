@@ -814,8 +814,12 @@ func TestRitualView(t *testing.T) {
 		t.Errorf("head %q", head)
 	}
 	l := findList(root, "bujo-ritual-evening")
-	if c, _ := l["compose"].(map[string]any); c == nil || c["icon"] != "bujo-note" {
-		t.Errorf("the reflection line is not marked as a note: %v", l["compose"])
+	lines := findList(root, "bujo-ritual-reflection")
+	if c, _ := lines["compose"].(map[string]any); c == nil || c["icon"] != "bujo-note" || l["compose"] != nil {
+		t.Errorf("the reflection line is not marked as a note: %v", lines["compose"])
+	}
+	if len(rows(lines)) != 0 || lines["empty"] != nil {
+		t.Errorf("nothing is written yet: %v", lines)
 	}
 	for _, r := range rows(l) {
 		if r["icon"] == "bujo-event" || r["icon"] == "bujo-note" {
@@ -839,15 +843,25 @@ func TestRitualView(t *testing.T) {
 			t.Fatal(res.Error)
 		}
 	}
-	c := l["compose"].(map[string]any)["plugin"].(map[string]any)
+	c := lines["compose"].(map[string]any)["plugin"].(map[string]any)
 	f.call(t, c["tool"].(string), map[string]any{"text": "Slow start, good finish"})
+	f.call(t, c["tool"].(string), map[string]any{"text": "* call Acme about the renewal"})
 	_, root = f.scene(t, "ritual")
 	kids = root["children"].([]any)
 	if kids[0].(map[string]any)["value"] != "8 of 8 decided" {
 		t.Errorf("head %v", kids[0])
 	}
-	if q := kids[len(kids)-2].(map[string]any); q["value"] != "“Slow start, good finish”" {
-		t.Errorf("the reflection is not shown: %v", q)
+	// The lines are rows of notes: the mark typed first is the row's
+	// signifier and not part of its words.
+	written := rows(findList(root, "bujo-ritual-reflection"))
+	if len(written) != 2 || written[0]["title"] != "Slow start, good finish" || written[0]["icon"] != "bujo-note" ||
+		written[0]["signifiers"] != nil || written[0]["subtitle"] != nil {
+		t.Fatalf("the reflection is not shown: %v", written)
+	}
+	if w := written[1]; w["title"] != "call Acme about the renewal" || w["icon"] != "bujo-note" ||
+		strings.Join(strList(w["signifiers"]), ",") != "bujo-priority" ||
+		strings.Join(strList(w["trailing"]), ",") != "strike" {
+		t.Errorf("a line that starts with a mark: %v", w)
 	}
 	closeBtn = kids[len(kids)-1].(map[string]any)
 	if closeBtn["label"] != "Close the day" || closeBtn["confirm"] != nil {

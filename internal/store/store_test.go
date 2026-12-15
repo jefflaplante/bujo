@@ -615,6 +615,29 @@ func TestOldPriorityFieldReadsAsSignifier(t *testing.T) {
 	}
 }
 
+func TestParseMarked(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want AddSpec
+	}{
+		{"Slow start, good finish", AddSpec{Type: model.TypeNote, Text: "Slow start, good finish"}},
+		{"* call Acme about the renewal", AddSpec{Type: model.TypeNote, Text: "call Acme about the renewal", Signifiers: []string{"priority"}}},
+		{"! the glyphs could morph", AddSpec{Type: model.TypeNote, Text: "the glyphs could morph", Signifiers: []string{"inspiration"}}},
+		{"? why was Tuesday slow", AddSpec{Type: model.TypeNote, Text: "why was Tuesday slow", Signifiers: []string{"explore"}}},
+		{"*! - both, and its own bullet", AddSpec{Type: model.TypeNote, Text: "both, and its own bullet", Signifiers: []string{"priority", "inspiration"}}},
+		// Another type's bullet, a time and a tag are words of the line.
+		{"o what a day @9:30 #ops", AddSpec{Type: model.TypeNote, Text: "o what a day @9:30 #ops"}},
+		{". * not a mark after a dot", AddSpec{Type: model.TypeNote, Text: ". * not a mark after a dot"}},
+		{"what? no", AddSpec{Type: model.TypeNote, Text: "what? no"}},
+		{"*", AddSpec{Type: model.TypeNote, Text: "*"}},
+		{"  ", AddSpec{Type: model.TypeNote}},
+	} {
+		if got := ParseMarked(c.line, model.TypeNote); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("ParseMarked(%q)\n got %+v\nwant %+v", c.line, got, c.want)
+		}
+	}
+}
+
 func TestParseRapid(t *testing.T) {
 	for _, c := range []struct {
 		line string
