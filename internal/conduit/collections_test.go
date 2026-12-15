@@ -188,9 +188,27 @@ func TestRecordsSheet(t *testing.T) {
 		got[1]["subtitle"] != "what: A ball · who: Rex" || got[1]["input_text"] != "name: Birthday; what: A ball; who: Rex" {
 		t.Fatalf("rows %v", got)
 	}
-	if d := got[1]["detail"].(string); !strings.Contains(d, "- **who**: Rex") || strings.Contains(d, "_id") {
-		t.Errorf("detail %q", d)
+	// A record the row shows whole has no details to open; one the row
+	// cuts short has its fields there in full.
+	if d, ok := got[1]["detail"]; ok {
+		t.Errorf("a short record carries details: %v", d)
 	}
+	long := strings.Repeat("Acme ", 60)
+	if res := f.compose(t, recs, "name: Long; note: "+long); !res.OK {
+		t.Fatalf("long record: %s", res.Error)
+	}
+	_, sheet = f.collectionSheet(t, "gifts")
+	recs = findList(sheet, "bujo-rec-gifts")
+	cut := rows(recs)[0]
+	if d, _ := cut["detail"].(string); cut["title"] != "Long" || !strings.HasSuffix(cut["subtitle"].(string), "…") ||
+		!strings.Contains(d, "- **note**: "+strings.TrimSpace(long)) || strings.Contains(d, "_id") {
+		t.Errorf("long record %v", cut)
+	}
+	if res := f.swipe(t, recs, cut["id"].(string), "remove", 0, ""); !res.OK {
+		t.Fatalf("remove the long record: %s", res.Error)
+	}
+	_, sheet = f.collectionSheet(t, "gifts")
+	recs = findList(sheet, "bujo-rec-gifts")
 	id := got[1]["id"].(string)
 	if strList(got[1]["leading"])[0] != "edit" || strList(got[1]["trailing"])[0] != "remove" {
 		t.Fatalf("row offers %v %v", got[1]["leading"], got[1]["trailing"])

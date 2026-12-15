@@ -207,7 +207,7 @@ What the sheet draws, by kind:
 | Kind | Rows | Row menu (hold; right-click on a Mac) |
 |---|---|---|
 | bullets | The page's entries as journal bullets, with the same tap, slider and swipe gestures as the day's log, and an "Add to *name*" line | Edit (`edit`; the prompt starts with the entry's text) and Strike (`cancel`) beside the journal's marks. An entry is never deleted: striking keeps it on the page with a line through it, and Reopen undoes it |
-| records | One row per record: the title is its `name`, `title`, `text` or first text field, the other fields are the subtitle, and every field is in the row's detail. 100 records a page, newest first, with "Older" and "Newer" rows that open the next page, so every record is reachable. An "Add to *name*" line takes `key: value; key: value` | Edit (`collection_record_edit`; the prompt starts with the record as `key: value; …`, the row's `input_text`) and Remove (`collection_record_remove`, asked first) |
+| records | One row per record: the title is its `name`, `title`, `text` or first text field, the other fields are the subtitle. A record whose title or subtitle had to be cut short has every field in the row's detail; a shorter one has no detail, so its menu offers no Details. 100 records a page, newest first, with "Older" and "Newer" rows that open the next page, so every record is reachable. An "Add to *name*" line takes `key: value; key: value` | Edit (`collection_record_edit`; the prompt starts with the record as `key: value; …`, the row's `input_text`) and Remove (`collection_record_remove`, asked first) |
 | tracker | The last 15 days as squares that tick, the count of days marked, and the marks by month | none |
 
 Under the rows, "This collection" has Rename (`collection_rename`), Edit

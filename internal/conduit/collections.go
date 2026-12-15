@@ -288,10 +288,17 @@ func (v *viewer) recordsSheet(c model.CollectionMeta, page int) ([]any, error) {
 				rest = append(rest, k+": "+val)
 			}
 		}
+		subtitle := strings.Join(rest, " · ")
 		if len(rest) > 0 {
-			row["subtitle"] = clip(strings.Join(rest, " · "), sheetSubtitle)
+			row["subtitle"] = clip(subtitle, sheetSubtitle)
 		}
-		row["detail"] = clip(strings.Join(detail, "\n"), 4000)
+		// The details are the record's fields again, so a row carries them
+		// only when it had to cut its title or subtitle short: a client
+		// offers Details for a row that has some, and for a short record
+		// they would repeat the row.
+		if clip(title, 120) != title || clip(subtitle, sheetSubtitle) != subtitle {
+			row["detail"] = clip(strings.Join(detail, "\n"), 4000)
+		}
 		rows = append(rows, row)
 	}
 	shown, where, pages := pageOf(rows, page)
