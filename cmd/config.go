@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/jefflaplante/bujo/internal/store"
 	"github.com/spf13/cobra"
@@ -56,6 +57,8 @@ var configShowCmd = &cobra.Command{
 		fmt.Printf("| nag_migrations | %d |\n", cfg.NagThresholdMigrations)
 		fmt.Printf("| daily_log_time | %s |\n", cfg.DailyLogTime)
 		fmt.Printf("| timezone | %s |\n", cfg.Timezone)
+		fmt.Printf("| rewrite_after | %d |\n", cfg.RewriteLimit())
+		fmt.Printf("| evening_from | %s |\n", cfg.Evening())
 		return nil
 	},
 }
@@ -105,6 +108,21 @@ var configSetCmd = &cobra.Command{
 			changed = true
 		}
 
+		if cmd.Flags().Changed("rewrite-after") {
+			if configFlagRewriteAfter < 0 {
+				return fmt.Errorf("--rewrite-after must be 0 (never ask) or more")
+			}
+			cfg.RewriteAfter = &configFlagRewriteAfter
+			changed = true
+		}
+		if cmd.Flags().Changed("evening-from") {
+			if _, err := time.Parse("15:04", configFlagEveningFrom); err != nil {
+				return fmt.Errorf("--evening-from must be HH:MM")
+			}
+			cfg.EveningFrom = configFlagEveningFrom
+			changed = true
+		}
+
 		if !changed {
 			fmt.Fprintln(os.Stderr, "no flags provided — nothing to update (see `bujo config set --help`)")
 			os.Exit(1)
@@ -130,6 +148,8 @@ var configSetCmd = &cobra.Command{
 			fmt.Printf("| nag_migrations | %d |\n", cfg.NagThresholdMigrations)
 			fmt.Printf("| daily_log_time | %s |\n", cfg.DailyLogTime)
 			fmt.Printf("| timezone | %s |\n", cfg.Timezone)
+			fmt.Printf("| rewrite_after | %d |\n", cfg.RewriteLimit())
+			fmt.Printf("| evening_from | %s |\n", cfg.Evening())
 		}
 		return nil
 	},
@@ -141,6 +161,8 @@ var (
 	configFlagNagMigrations int
 	configFlagAutoExport    string
 	configFlagTimezone      string
+	configFlagRewriteAfter  int
+	configFlagEveningFrom   string
 )
 
 func init() {
@@ -149,6 +171,9 @@ func init() {
 	configSetCmd.Flags().IntVar(&configFlagNagMigrations, "nag-migrations", 0, "migration nag threshold")
 	configSetCmd.Flags().StringVar(&configFlagAutoExport, "auto-export", "", "auto-export on commit (true|false)")
 	configSetCmd.Flags().StringVar(&configFlagTimezone, "timezone", "", "timezone (e.g. America/Los_Angeles)")
+
+	configSetCmd.Flags().IntVar(&configFlagRewriteAfter, "rewrite-after", 3, "migrations after which a task must be rewritten to move again (0 = never)")
+	configSetCmd.Flags().StringVar(&configFlagEveningFrom, "evening-from", "17:00", "when the ritual view turns to the evening reflection (HH:MM)")
 
 	configCmd.AddCommand(configShowCmd)
 	configCmd.AddCommand(configSetCmd)

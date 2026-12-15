@@ -51,6 +51,8 @@ var conduitManifestCmd = &cobra.Command{
 		// plugin as not loaded with this message, and the agent (which has
 		// no shell) never gets tools that cannot work. Nothing is created
 		// here, so a mistyped BUJO_DIR is not silently a new, empty journal.
+		// A journal in the old layout still loads: its tools then say
+		// "run bujo upgrade", and the upgrade tool does it.
 		p := conduitPlugin()
 		if !p.Store.IsInitialized() {
 			return fmt.Errorf("no bujo journal in %s: run `bujo init --dir %s`, or point BUJO_DIR at your journal", p.Store.Dir, p.Store.Dir)
@@ -84,7 +86,7 @@ var conduitCallCmd = &cobra.Command{
 		if req.Tool != "" && req.Tool != args[0] {
 			return fmt.Errorf("request names tool %q but the command names %q", req.Tool, args[0])
 		}
-		res, err := conduitPlugin().Call(args[0], req.Args)
+		res, err := conduitPlugin().Call(args[0], req.Args, req.Context)
 		if err != nil {
 			return err
 		}

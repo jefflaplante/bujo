@@ -1,10 +1,17 @@
+// Package model holds the journal's data types as they are stored on disk.
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
-// --- Entry types and statuses ---
+// Layout is the on-disk layout this version reads and writes: entries
+// sharded by month (entries/YYYY-MM.json). Layout 0 is the single daily.json
+// of earlier versions; `bujo upgrade` converts it.
+const Layout = 2
 
-// EntryType represents the type of a daily log entry.
+// EntryType is the bullet: what kind of thing an entry is.
 type EntryType string
 
 const (
@@ -13,71 +20,147 @@ const (
 	TypeNote  EntryType = "note"
 )
 
-// EntryStatus represents the lifecycle state of an entry.
+// ValidType reports whether t is a known entry type.
+func ValidType(t EntryType) bool {
+	return t == TypeTask || t == TypeEvent || t == TypeNote
+}
+
+// EntryStatus is what became of an entry.
 type EntryStatus string
 
 const (
-	StatusOpen             EntryStatus = "open"
-	StatusCompleted        EntryStatus = "completed"
-	StatusCancelled        EntryStatus = "cancelled"
-	StatusMigratedToFuture EntryStatus = "migrated_to_future"
-	StatusLogged           EntryStatus = "logged"
+	StatusOpen      EntryStatus = "open"
+	StatusCompleted EntryStatus = "completed"
+	// StatusMigrated: moved forward. The entry stays on its page with the
+	// mark; an open copy lives on the target page.
+	StatusMigrated EntryStatus = "migrated"
+	// StatusScheduled: sent to the future log, where the open copy lives.
+	StatusScheduled EntryStatus = "scheduled"
+	StatusCancelled EntryStatus = "cancelled"
+	// StatusLogged is the resting state of events and notes.
+	StatusLogged EntryStatus = "logged"
 )
 
-// --- Daily entries ---
+// Statuses lists every status, for argument checks and schemas.
+var Statuses = []EntryStatus{StatusOpen, StatusCompleted, StatusMigrated, StatusScheduled, StatusCancelled, StatusLogged}
 
-// Migration records a single migration event for a task.
-type Migration struct {
-	From string    `json:"from"`
-	To   string    `json:"to"`
-	At   time.Time `json:"at"`
-}
+// Scope says which kind of page an entry is on.
+type Scope string
 
-// Entry is a single daily log item (task, event, or note).
+const (
+	ScopeDay        Scope = "day"        // a day's log (Date)
+	ScopeMonth      Scope = "month"      // a month's task page (Month)
+	ScopeFuture     Scope = "future"     // the future log (Month and Date optional)
+	ScopeCollection Scope = "collection" // a bullets collection (Collection)
+)
+
+// Signifiers are the marks in the margin, left of the bullet.
+const (
+	SigPriority    = "priority"
+	SigInspiration = "inspiration"
+	SigExplore     = "explore"
+)
+
+// Signifiers lists the known signifiers in display order.
+var Signifiers = []string{SigPriority, SigInspiration, SigExplore}
+
+// Entry is one bullet on one page. A task that is migrated or scheduled is
+// copied: the original keeps its page and gets the mark, the copy is a new
+// entry with From naming the original and the same Thread.
 type Entry struct {
-	ID         string      `json:"id"`
-	Date       string      `json:"date"`           // YYYY-MM-DD
+	ID string `json:"id"`
+	// Thread is the id of the first copy; every copy carries it.
+	Thread string `json:"thread"`
+	// From is the id of the copy this one was written from.
+	From  string `json:"from,omitempty"`
+	Scope Scope  `json:"scope"`
+	// Date is the day (YYYY-MM-DD) of a day entry, or the target day of a
+	// future entry.
+	Date string `json:"date,omitempty"`
+	// Month (YYYY-MM) is the page of a month entry, or the target month of a
+	// future entry (empty = someday).
+	Month string `json:"month,omitempty"`
+	// Collection is the slug of the collection a collection entry is in.
+	Collection string      `json:"collection,omitempty"`
 	Type       EntryType   `json:"type"`
 	Text       string      `json:"text"`
-	Time       string      `json:"time,omitempty"` // HH:MM for events
+	Time       string      `json:"time,omitempty"` // HH:MM
 	Status     EntryStatus `json:"status"`
-	Priority   bool        `json:"priority"`
-	Created    time.Time   `json:"created"`
-	Completed  *time.Time  `json:"completed,omitempty"`
-	Cancelled  *time.Time  `json:"cancelled,omitempty"`
-	Migrations []Migration `json:"migrations"`
-	Tags       []string    `json:"tags"`
+	Signifiers []string    `json:"signifiers"`
+	// Parent is the id of the entry this one is nested under, on the same page.
+	Parent string `json:"parent,omitempty"`
+	// Seq is the logging order within the page.
+	Seq       int        `json:"seq"`
+	Tags      []string   `json:"tags"`
+	Created   time.Time  `json:"created"`
+	Completed *time.Time `json:"completed,omitempty"`
+	Cancelled *time.Time `json:"cancelled,omitempty"`
 }
 
-// MigrationCount returns the number of migrations for this entry.
-// Never stored — always derived from len(Migrations).
-func (e Entry) MigrationCount() int {
-	return len(e.Migrations)
-}
-
-// NewEntry creates an Entry with all slice fields initialized to empty
-// (not nil) so they serialize to [] rather than null.
-func NewEntry(id, date string, t EntryType, text string) Entry {
-	return Entry{
-		ID:         id,
-		Date:       date,
-		Type:       t,
-		Text:       text,
-		Status:     StatusOpen,
-		Created:    time.Now().UTC(),
-		Migrations: []Migration{},
-		Tags:       []string{},
+// UnmarshalJSON also reads the `priority: true` of earlier versions as the
+// priority signifier, and never leaves the list fields nil.
+func (e *Entry) UnmarshalJSON(data []byte) error {
+	type plain Entry
+	aux := struct {
+		*plain
+		Priority bool `json:"priority"`
+	}{plain: (*plain)(e)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
 	}
+	if aux.Priority && !e.Has(SigPriority) {
+		e.Signifiers = append([]string{SigPriority}, e.Signifiers...)
+	}
+	if e.Signifiers == nil {
+		e.Signifiers = []string{}
+	}
+	if e.Tags == nil {
+		e.Tags = []string{}
+	}
+	return nil
 }
 
-// DailyLog is the top-level structure of daily.json.
-type DailyLog struct {
-	Entries []Entry `json:"entries"`
+// Has reports whether the entry carries the signifier.
+func (e Entry) Has(sig string) bool {
+	for _, s := range e.Signifiers {
+		if s == sig {
+			return true
+		}
+	}
+	return false
 }
 
-// --- Monthly ---
+// Page names the page an entry is on: entries with the same page share one
+// seq order.
+func (e Entry) Page() string {
+	switch e.Scope {
+	case ScopeMonth:
+		return "month:" + e.Month
+	case ScopeFuture:
+		return "future"
+	case ScopeCollection:
+		return "collection:" + e.Collection
+	}
+	return "day:" + e.Date
+}
 
-// MonthlyLog represents a single month's editorial content.
+// Event is one line of events/YYYY.jsonl: a change to one entry.
+type Event struct {
+	At         time.Time   `json:"at"`
+	ID         string      `json:"id"`
+	Thread     string      `json:"thread"`
+	Type       EntryType   `json:"type"`
+	FromStatus EntryStatus `json:"from_status,omitempty"`
+	ToStatus   EntryStatus `json:"to_status"`
+	// Action is the command: add, complete, reopen, edit, signify, cancel,
+	// migrate, schedule, pull.
+	Action string `json:"action"`
+	// Origin is cli, tap (a gesture on a client, no model) or agent.
+	Origin string `json:"origin"`
+	Scope  Scope  `json:"scope"`
+}
+
+// MonthlyLog is a month's editorial content.
 type MonthlyLog struct {
 	Month      string    `json:"month"` // YYYY-MM
 	Theme      string    `json:"theme,omitempty"`
@@ -88,61 +171,110 @@ type MonthlyLog struct {
 	Updated    time.Time `json:"updated"`
 }
 
-// MonthlyFile is the top-level structure of monthly.json.
+// MonthlyFile is monthly.json.
 type MonthlyFile struct {
 	Months []MonthlyLog `json:"months"`
 }
 
-// --- Future log ---
+// Collection kinds.
+const (
+	KindBullets = "bullets" // a page of entries
+	KindRecords = "records" // freeform JSON objects (birthdays, bills)
+	KindTracker = "tracker" // one mark per day, kept in trackers.json
+)
 
-// FutureEntry is an item in the future log.
-type FutureEntry struct {
-	ID                string      `json:"id"`
-	Text              string      `json:"text"`
-	TargetMonth       string      `json:"target_month,omitempty"`       // YYYY-MM
-	TargetDate        string      `json:"target_date,omitempty"`        // YYYY-MM-DD
-	Priority          bool        `json:"priority"`
-	Status            EntryStatus `json:"status"`
-	Created           time.Time   `json:"created"`
-	MigratedFromDaily string      `json:"migrated_from_daily,omitempty"`
-	Category          string      `json:"category,omitempty"`
-	Tags              []string    `json:"tags"`
-}
-
-// FutureLog is the top-level structure of future.json.
-type FutureLog struct {
-	Items []FutureEntry `json:"items"`
-}
-
-// --- Collections ---
-
-// CollectionMeta describes a collection entry in the index.
+// CollectionMeta describes a collection in the index (collections.json).
 type CollectionMeta struct {
 	Name        string    `json:"name"`
+	Slug        string    `json:"slug"`
+	Kind        string    `json:"kind"`
 	Description string    `json:"description,omitempty"`
-	File        string    `json:"file"`
+	File        string    `json:"file,omitempty"` // empty for a tracker
 	Created     time.Time `json:"created"`
 }
 
-// CollectionsIndex is the top-level structure of collections.json.
+// CollectionsIndex is collections.json.
 type CollectionsIndex struct {
 	Collections []CollectionMeta `json:"collections"`
 }
 
-// Collection is a generic collection file — entries are freeform JSON objects.
-type Collection struct {
-	Name    string                   `json:"name"`
-	Entries []map[string]interface{} `json:"entries"`
+// Page is one file of entries: a month shard (entries/YYYY-MM.json), the
+// future log (future.json) or a collection (collections/<slug>.json, which
+// holds Entries for kind bullets and Records for kind records).
+type Page struct {
+	Month   string           `json:"month,omitempty"`
+	Name    string           `json:"name,omitempty"`
+	Kind    string           `json:"kind,omitempty"`
+	Entries []Entry          `json:"entries"`
+	Records []map[string]any `json:"records,omitempty"`
 }
 
-// --- Config ---
+// Tracker is one tracker's marks: the days it was done, sorted.
+type Tracker struct {
+	Slug string   `json:"slug"`
+	Days []string `json:"days"`
+}
 
-// Config holds bujo configuration.
+// TrackersFile is trackers.json.
+type TrackersFile struct {
+	Trackers []Tracker `json:"trackers"`
+}
+
+// Review kinds.
+const (
+	ReviewMorning = "morning" // "the day is set"
+	ReviewDay     = "day"     // the evening close
+	ReviewMonth   = "month"   // the monthly migration
+)
+
+// Review records that a day or month was closed (or a morning set).
+type Review struct {
+	Kind string `json:"kind"`
+	// Key is the day (YYYY-MM-DD) or, for kind month, the month (YYYY-MM).
+	Key      string    `json:"key"`
+	ClosedAt time.Time `json:"closed_at"`
+	// Forced: closed while tasks were still undecided.
+	Forced bool `json:"forced,omitempty"`
+	// Reflection is the id of the note the reflection was saved as.
+	Reflection string `json:"reflection,omitempty"`
+}
+
+// ReviewsFile is reviews.json.
+type ReviewsFile struct {
+	Reviews []Review `json:"reviews"`
+}
+
+// Config is config.json.
 type Config struct {
+	// Layout is the on-disk layout version; absent means the single
+	// daily.json of earlier versions.
+	Layout                 int    `json:"layout,omitempty"`
 	ObsidianExportPath     string `json:"obsidian_export_path"`
 	AutoExportOnCommit     bool   `json:"auto_export_on_commit"`
 	StaleThresholdDays     int    `json:"stale_threshold_days"`
 	NagThresholdMigrations int    `json:"nag_threshold_migrations"`
 	DailyLogTime           string `json:"daily_log_time"`
 	Timezone               string `json:"timezone"`
+	// RewriteAfter: a task migrated this many times can only be migrated
+	// again by rewriting it. Absent = 3; 0 = never ask.
+	RewriteAfter *int `json:"rewrite_after,omitempty"`
+	// EveningFrom (HH:MM) is when the ritual view turns to the evening
+	// reflection. Absent = 17:00.
+	EveningFrom string `json:"evening_from,omitempty"`
+}
+
+// RewriteLimit is RewriteAfter with its default.
+func (c Config) RewriteLimit() int {
+	if c.RewriteAfter == nil {
+		return 3
+	}
+	return *c.RewriteAfter
+}
+
+// Evening is EveningFrom with its default.
+func (c Config) Evening() string {
+	if c.EveningFrom == "" {
+		return "17:00"
+	}
+	return c.EveningFrom
 }
