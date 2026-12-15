@@ -234,8 +234,8 @@ func renderWeeklyMarkdown(year, week int, entries []model.Entry) string {
 	}
 
 	b.WriteString("## Summary\n\n")
-	b.WriteString(fmt.Sprintf("| Total | Completed | Open | Cancelled | Migrated |\n"))
-	b.WriteString(fmt.Sprintf("| --- | --- | --- | --- | --- |\n"))
+	b.WriteString("| Total | Completed | Open | Cancelled | Migrated |\n")
+	b.WriteString("| --- | --- | --- | --- | --- |\n")
 	b.WriteString(fmt.Sprintf("| %d | %d | %d | %d | %d |\n\n", total, completed, open, cancelled, migrated))
 
 	// Group by date.

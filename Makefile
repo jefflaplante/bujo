@@ -46,6 +46,10 @@ test: ## Run all tests
 test-short: ## Run tests without verbose output
 	go test ./... -count=1
 
+.PHONY: test-race
+test-race: ## Run all tests with the race detector
+	go test ./... -race -count=1
+
 .PHONY: test-cover
 test-cover: ## Run tests with coverage report
 	go test ./... -coverprofile=coverage.out -count=1
@@ -58,9 +62,22 @@ test-cover: ## Run tests with coverage report
 vet: ## Run go vet
 	go vet ./...
 
+.PHONY: fmt-check
+fmt-check: ## Fail when any file is not gofmt-formatted
+	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+STATICCHECK_VERSION := v0.8.2
+
+.PHONY: staticcheck
+staticcheck: ## Run staticcheck (pinned version)
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
+
 .PHONY: lint
-lint: vet ## Run all static checks (go vet)
+lint: fmt-check vet staticcheck ## Run all static checks
 	@echo "Lint passed"
+
+.PHONY: ci
+ci: build fmt-check vet staticcheck test-race ## Everything the CI workflow runs
 
 # ── Clean ──────────────────────────────────────────────────
 .PHONY: clean
