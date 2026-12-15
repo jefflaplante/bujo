@@ -814,6 +814,9 @@ func TestRitualView(t *testing.T) {
 		t.Errorf("head %q", head)
 	}
 	l := findList(root, "bujo-ritual-evening")
+	if c, _ := l["compose"].(map[string]any); c == nil || c["icon"] != "bujo-note" {
+		t.Errorf("the reflection line is not marked as a note: %v", l["compose"])
+	}
 	for _, r := range rows(l) {
 		if r["icon"] == "bujo-event" || r["icon"] == "bujo-note" {
 			t.Errorf("the evening list is tasks only: %v", r)

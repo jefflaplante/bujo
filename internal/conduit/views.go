@@ -758,6 +758,8 @@ func (v *viewer) eveningScene(todays []model.Entry, open int) (string, map[strin
 	l := v.newList("bujo-ritual-evening", modeDay, "No tasks today", tasks)
 	l.maxRows = 20
 	l.compose = composeLine("One line about today", "reflect", map[string]any{"text": "{{input.text}}"})
+	// A reflection is a note whatever it starts with.
+	l.compose["icon"] = "bujo-note"
 	kids := []any{
 		text(fmt.Sprintf("%d of %d decided", decided, len(tasks)), "title"),
 		text("Every open task gets a mark before the day closes. Nothing rolls over by itself.", "caption"),

@@ -140,7 +140,9 @@ A migrated or scheduled row offers nothing: its open copy is elsewhere.
 
 The capture line is the list's `compose`, calling `log` with
 `{"text": "{{input.text}}"}` (on the month page with `scope: month`, on a
-collection with `collection`). Buttons are `action` nodes with a `plugin`
+collection with `collection`). The evening's line calls `reflect` and
+carries `icon: bujo-note`: a reflection is a note whatever it starts with.
+Buttons are `action` nodes with a `plugin`
 handler: "Day is set" and "Close the day" call `review_close`, a tracker
 square calls `track` with its day.
 
