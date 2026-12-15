@@ -137,6 +137,9 @@ bujo collection create "Home projects"                 # a page of bullets
 bujo collection create "Walk Rex" --kind tracker       # one mark per day
 bujo track "Walk Rex"                                  # toggle today
 bujo collection add Birthdays --entry '{"name":"Rex","date":"January 1"}'
+bujo collection add Birthdays --line 'name: Acme; date: January 1'   # the same, typed
+bujo collection create --line 'records: Gifts'                  # a kind before the name
+bujo collection convert Habits --to tracker --dry-run   # records of habits into trackers
 ```
 
 ### Export and upgrade

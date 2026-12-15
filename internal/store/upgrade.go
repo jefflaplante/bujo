@@ -144,19 +144,25 @@ func readOld(dir, rel string, v any) error {
 
 // UpgradeReport says what an upgrade did.
 type UpgradeReport struct {
-	// Already is true when the journal was in the current layout: nothing
-	// was changed.
-	Already     bool `json:"already"`
-	Entries     int  `json:"entries"`
-	Copies      int  `json:"migrated_copies"`
-	Future      int  `json:"future"`
-	Months      int  `json:"months"`
-	Collections int  `json:"collections"`
+	// Already is true when the journal was in the current layout: its
+	// layout was not changed.
+	Already bool `json:"already"`
+	// Tidied counts entries whose text started with the bullet of their own
+	// type or held their own @time, as lines typed into the old layout
+	// kept them, and lost them. It runs on every upgrade, so it repairs a
+	// journal upgraded before it existed.
+	Tidied      int `json:"tidied"`
+	Entries     int `json:"entries"`
+	Copies      int `json:"migrated_copies"`
+	Future      int `json:"future"`
+	Months      int `json:"months"`
+	Collections int `json:"collections"`
 }
 
 // Upgrade converts a journal with the single daily.json to the current
-// layout, in place and in one commit. A journal already in the current
-// layout is left alone.
+// layout, in place and in one commit, then tidies the text of its entries
+// (Tidy) in a second. A journal already in the current layout is only
+// tidied, so running it again is harmless.
 //
 // An old task that was migrated carried a list of its moves. Each move
 // becomes a `migrated` copy on the day it left, and the entry itself, with
@@ -164,6 +170,19 @@ type UpgradeReport struct {
 // task sent to the future log becomes `scheduled`, and the future-log item
 // made from it joins its thread.
 func (s *Store) Upgrade() (*UpgradeReport, error) {
+	rep, err := s.upgradeLayout()
+	if err != nil {
+		return nil, err
+	}
+	n, err := s.Tidy()
+	if err != nil {
+		return nil, err
+	}
+	rep.Tidied = n
+	return rep, nil
+}
+
+func (s *Store) upgradeLayout() (*UpgradeReport, error) {
 	if !s.IsInitialized() {
 		return nil, fmt.Errorf("no bujo journal in %s: run `bujo init`", s.Dir)
 	}
@@ -327,4 +346,31 @@ func (s *Store) Upgrade() (*UpgradeReport, error) {
 		return nil, fmt.Errorf("removing daily.json: %w", err)
 	}
 	return rep, git.Commit(s.Dir, fmt.Sprintf("upgrade to layout %d", model.Layout))
+}
+
+// Tidy takes off each entry's text what tidyText takes, in one commit, and
+// returns how many entries changed. An entry already tidy is left alone.
+func (s *Store) Tidy() (int, error) {
+	if err := s.Ready(); err != nil {
+		return 0, err
+	}
+	s.reset()
+	rels, err := s.pageFiles()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	err = s.each(rels, func(rel string, e *model.Entry) bool {
+		if t := tidyText(e.Text, e.Type, e.Time); t != e.Text {
+			e.Text = t
+			s.touch(rel)
+			n++
+		}
+		return true
+	})
+	if err != nil || n == 0 {
+		s.reset()
+		return 0, err
+	}
+	return n, s.commit(fmt.Sprintf("tidy: %d entries", n))
 }

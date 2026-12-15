@@ -45,12 +45,12 @@ func (s *Store) Add(a AddSpec) (*model.Entry, error) {
 }
 
 func (s *Store) newEntry(a AddSpec) (*model.Entry, error) {
-	text := strings.TrimSpace(a.Text)
-	if text == "" {
-		return nil, fmt.Errorf("text is required")
-	}
 	if a.Type == "" {
 		a.Type = model.TypeTask
+	}
+	text := tidyText(strings.TrimSpace(a.Text), a.Type, a.Time)
+	if text == "" {
+		return nil, fmt.Errorf("text is required")
 	}
 	if !model.ValidType(a.Type) {
 		return nil, fmt.Errorf("type must be task, event or note")
