@@ -922,8 +922,8 @@ func TestMonthFutureAndMigrationViews(t *testing.T) {
 		t.Error("January still has a list after its only item was pushed")
 	}
 	row(t, findList(root, "bujo-future-2027-02"), f.ids["coast"])
-	if r := row(t, findList(root, "bujo-future-someday"), f.ids["knives"]); r["icon"] != "bujo-migrated" || r["meta"] != "→ December" {
-		t.Errorf("pulled someday item: %v", r)
+	if l := findList(root, "bujo-future-someday"); l != nil {
+		t.Errorf("someday is still drawn after its only item was pulled: %v", rows(l))
 	}
 
 	title, root = f.scene(t, "migration")
@@ -1003,39 +1003,34 @@ func TestViewsNeedACurrentJournal(t *testing.T) {
 	}
 }
 
-// A future-log row that was pulled, finished or struck keeps its mark on the
-// tile for the day it was decided and is gone from it the day after; someday
-// has no month to age out by. Nothing is deleted.
-func TestFutureViewDropsRowsDecidedOnAnEarlierDay(t *testing.T) {
+// The future log draws only what is still ahead: a row that was pulled,
+// finished or struck is gone from the tile at its next draw, on the same day,
+// and stays in the journal. Someday has no month to age out by.
+func TestFutureViewDrawsOnlyOpenRows(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
 	f.add(t, "done", store.AddSpec{Text: "Oil the gate for Acme", Scope: model.ScopeFuture})
 	f.add(t, "struck", store.AddSpec{Text: "Sell the old ladder", Scope: model.ScopeFuture})
 	f.add(t, "open", store.AddSpec{Text: "Plan projects.alpha", Scope: model.ScopeFuture})
 
-	_, root := f.scene(t, "future")
-	if res := f.swipe(t, findList(root, "bujo-future-someday"), f.ids["knives"], "pullmonth", 0, ""); !res.OK {
-		t.Fatal(res.Error)
-	}
-	f.call(t, "future_complete", map[string]any{"id": f.ids["done"]})
-	f.call(t, "cancel", map[string]any{"id": f.ids["struck"]})
-
-	// The same day: all four rows, three of them marked.
 	title, root := f.scene(t, "future")
 	someday := findList(root, "bujo-future-someday")
 	for _, name := range []string{"knives", "done", "struck", "open"} {
 		row(t, someday, f.ids[name])
 	}
+	if res := f.swipe(t, someday, f.ids["knives"], "pullmonth", 0, ""); !res.OK {
+		t.Fatal(res.Error)
+	}
+	f.call(t, "future_complete", map[string]any{"id": f.ids["done"]})
+	f.call(t, "cancel", map[string]any{"id": f.ids["struck"]})
 
-	// The next day: only the open one; the count is unchanged by the others.
-	f.now = morning.AddDate(0, 0, 1)
-	next, root := f.scene(t, "future")
-	if next != title {
-		t.Errorf("title went from %q to %q", title, next)
+	after, root := f.scene(t, "future")
+	if title != "Future log · 6" || after != "Future log · 3" {
+		t.Errorf("titles %q then %q", title, after)
 	}
 	someday = findList(root, "bujo-future-someday")
 	if got := rows(someday); len(got) != 1 || got[0]["id"] != f.ids["open"] {
-		t.Errorf("someday the day after: %v", got)
+		t.Errorf("someday after three were decided: %v", got)
 	}
 	for _, name := range []string{"knives", "done", "struck"} {
 		if _, err := f.p.Store.Get(f.ids[name]); err != nil {
@@ -1043,11 +1038,10 @@ func TestFutureViewDropsRowsDecidedOnAnEarlierDay(t *testing.T) {
 		}
 	}
 
-	// A group left with nothing to show is not drawn.
+	// A group left with nothing open is not drawn.
 	f.call(t, "cancel", map[string]any{"id": f.ids["open"]})
-	f.now = morning.AddDate(0, 0, 2)
 	_, root = f.scene(t, "future")
 	if findList(root, "bujo-future-someday") != nil {
-		t.Error("someday is still drawn with every row decided earlier")
+		t.Error("someday is still drawn with nothing open")
 	}
 }

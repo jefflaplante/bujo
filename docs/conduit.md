@@ -117,7 +117,7 @@ Eight views, each meant to be a tile. In ritual order:
 | `ritual` | Until the day is set: tasks carried from earlier days, items due from the future log, the month's tasks not yet on a day, today so far, and the "Day is set" button. From `evening_from` (default 17:00) until the day is closed: today's tasks with "n of m decided", the lines written about the day with a line to add one, and "Close the day". Otherwise one line. |
 | `today` | Today's log in the order it was written, nested entries under their parent, with the capture line. |
 | `month` | The month's theme and focus, the events still to come, the month's task page, the goals. |
-| `future` | One list per month ahead, then someday. A row that was pulled, finished or struck keeps its mark for the day it was decided, then leaves the tile; `bujo history` and `bujo stats` still have it. |
+| `future` | One list per month ahead, then someday. Only what is still open is drawn: a row that was pulled, finished or struck leaves the tile once its action has run; `bujo history` and `bujo stats` still have it. |
 | `migration` | Last month's tasks that still have no mark. One line once last month is settled. |
 | `trackers` | A row of squares per tracker for the last 15 days, then a "New tracker" line. |
 | `collections` | The index of every collection with a "New collection" line; each row opens to the collection (its page, its newest 30 records, or a tracker's marks by month). Then, for up to eight bullets or records collections, their open entries (or newest three records) and a line to add to them. |
