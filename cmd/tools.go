@@ -10,6 +10,7 @@ import (
 
 	"github.com/jefflaplante/bujo/internal/conduit"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // Every Conduit plugin tool is also a command: `bujo complete <id>` runs the
@@ -59,6 +60,11 @@ func toolCommand(d conduit.ToolDef, use string) *cobra.Command {
 	if d.Arg != "" {
 		c.Use += " [" + d.Arg + "]"
 	}
+	// --dry-run and --dry_run are the same flag: a property's name has
+	// underscores, people type hyphens.
+	c.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+		return pflag.NormalizedName(strings.ReplaceAll(name, "-", "_"))
+	})
 	kinds := map[string]string{}
 	for _, name := range names {
 		prop, _ := props[name].(map[string]any)

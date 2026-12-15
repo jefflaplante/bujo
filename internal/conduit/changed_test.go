@@ -81,6 +81,22 @@ func TestChangedNamesEveryViewThatChanged(t *testing.T) {
 			return map[string]any{"name": "Books read", "entry": map[string]any{"title": "A synthetic novel"}}
 		}},
 		{"track", fixed(map[string]any{"tracker": "Walk Rex"})},
+		{"collection_create", fixed(map[string]any{"line": "tracker: Stretch"})},
+		{"collection_create", fixed(map[string]any{"line": "records: Gifts"})},
+		{"collection_create", fixed(map[string]any{"line": "Packing list"})},
+		{"collection_add", func(t *testing.T, f *fixture) map[string]any {
+			f.call(t, "collection_create", map[string]any{"name": "Books read", "kind": "records"})
+			return map[string]any{"name": "Books read", "line": "title: A synthetic novel; by: Acme"}
+		}},
+		{"log", func(t *testing.T, f *fixture) map[string]any {
+			f.call(t, "collection_create", map[string]any{"name": "Empty page"})
+			return map[string]any{"text": "- First line", "collection": "Empty page"}
+		}},
+		{"collection_convert", func(t *testing.T, f *fixture) map[string]any {
+			f.call(t, "collection_create", map[string]any{"name": "Habit log", "kind": "records"})
+			f.call(t, "collection_add", map[string]any{"name": "Habit log", "entry": map[string]any{"habit": "Read", "days": []any{"2026-12-01"}}})
+			return map[string]any{"name": "Habit log"}
+		}},
 		{"future_complete", id("old-future")},
 		{"pull", with("old-future", map[string]any{"to": "today"})},
 		{"pull", with("old-future", map[string]any{"to": "month"})},

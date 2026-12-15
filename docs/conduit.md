@@ -93,8 +93,9 @@ the agent and a tap run the same code. Required arguments are in bold.
 | `review_close` | write | `kind` (day, month, morning), `date`, `month`, `reflection`, `force` |
 | `reflect` | write | **`text`**, `date`, `month` |
 | `collection_show` | read | `name` |
-| `collection_create` | write | **`name`**, `kind` (bullets, records, tracker), `description` |
-| `collection_add` | write | **`name`**, **`entry`** |
+| `collection_create` | write | **`name`**, `kind` (bullets, records, tracker), `description`; or `line` instead of name and kind (as typed on the tile: `Name`, `records: Name`, `tracker: Name`) |
+| `collection_add` | write | **`name`**, **`entry`**, or `line` instead of entry (`key: value; key: value`, or plain text, stored as `{"text": ...}`) |
+| `collection_convert` | write | **`name`** (a records collection), `to` (tracker), `dry_run`, `name_field`, `dates_field` |
 | `track` | write | **`tracker`**, `date`, `on` |
 | `stats` | read | `month` |
 | `history` | read | **`id`** |
@@ -118,8 +119,8 @@ Eight views, each meant to be a tile. In ritual order:
 | `month` | The month's theme and focus, the events still to come, the month's task page, the goals. |
 | `future` | One list per month ahead, then someday. |
 | `migration` | Last month's tasks that still have no mark. One line once last month is settled. |
-| `trackers` | A row of squares per tracker for the last 15 days. |
-| `collections` | The index of collections, then the pages of up to three collections that have open tasks. |
+| `trackers` | A row of squares per tracker for the last 15 days, then a "New tracker" line. |
+| `collections` | The index of every collection with a "New collection" line; each row opens to the collection (its page, its newest 30 records, or a tracker's marks by month). Then, for up to eight bullets or records collections, their open entries (or newest three records) and a line to add to them. |
 | `stale` | Open tasks first logged many days ago or migrated many times. |
 
 A marked row stays on its page with its glyph: `bujo-done`, `bujo-migrated`
@@ -161,6 +162,43 @@ of that list (`bujo-ritual-reflection`): notes that can be struck or marked.
 Buttons are `action` nodes with a `plugin`
 handler: "Day is set" and "Close the day" call `review_close`, a tracker
 square calls `track` with its day.
+
+Trackers and collections are made and filled from their tiles, with no
+agent turn and only these list words, so an older client does it too:
+
+| Line | Tool call |
+|---|---|
+| "New tracker" under the trackers | `collection_create` with `kind: tracker` |
+| "New collection" under the index | `collection_create` with `line`: `Packing list` is a page of bullets, `records: Gifts` a records collection, `tracker: Stretch` a tracker |
+| "Add to *name*" under a bullets collection | `log` with `collection` (the first line of an empty one too) |
+| "Add to *name*" under a records collection | `collection_add` with `line` |
+
+A typed record is `key: value; key: value` (split at each `;`, then at the
+first `:`), or plain text without a colon, kept as `{"text": ...}`. At most
+20 fields, names of letters, digits, spaces, `-` and `_` up to 40
+characters, values up to 300. A line that is none of these is refused with
+the reason, which the client shows on the line.
+
+Ticking stays on the trackers tile; a tracker's row in the index opens to
+its marks.
+
+### Habits kept as records
+
+`collection convert` turns a records collection of habits into trackers:
+one tracker per distinct value of the name field (`name`, `habit`,
+`title`, `tracker` or `text`, or `--name-field`), marked on the days the
+dates field holds (the one field whose values are all days, or
+`--dates-field`): a day `YYYY-MM-DD` or a timestamp, a list of them, a
+string of them, or an object of day → done (`true`, `1`, `x`, `yes`,
+`done`). The records collection is left as it is. A tracker of the same
+name gets only the missing days, so a second run changes nothing; a run
+that changes something is one commit. It refuses, listing the records'
+fields, when it cannot tell which field is which.
+
+```bash
+bujo collection convert Habits --to tracker --dry-run   # says what it would make
+bujo collection convert Habits --to tracker
+```
 
 ## Concurrency
 

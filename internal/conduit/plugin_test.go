@@ -203,6 +203,7 @@ func TestEveryTool(t *testing.T) {
 		{"collection_create", map[string]any{"name": "Books to read"}, "Books to read"},
 		{"collection_add", map[string]any{"name": "Birthdays", "entry": map[string]any{"name": "Rex", "date": "January 1"}}, ""},
 		{"track", map[string]any{"tracker": "Walk Rex"}, ""},
+		{"collection_convert", map[string]any{"name": "Birthdays", "dry_run": true, "name_field": "name"}, "Dry run: nothing written"},
 		{"stats", map[string]any{}, ""},
 		{"history", map[string]any{"id": id("bulb")}, "Replace the hallway bulb"},
 		{"stale", map[string]any{"days": 0, "migrations": 3}, "Replace the hallway bulb"},

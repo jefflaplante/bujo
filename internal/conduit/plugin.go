@@ -377,13 +377,24 @@ func Tools() []ToolDef {
 				"name":        str("Collection name"),
 				"kind":        enum("Kind (default bullets)", "bullets", "records", "tracker"),
 				"description": str("What it is for"),
-			}, "name")}, "name", toolCollectionCreate},
+				"line":        str("Instead of name and kind: the collection as typed on a tile, a name, or `records:` or `tracker:` before it for those kinds"),
+			})}, "name", toolCollectionCreate},
 		{Tool{Name: "collection_add", Effect: "write", Changes: []string{"collections"},
 			Description: "Add a record (a JSON object of fields) to a records collection. For a bullets collection use log with collection.",
 			InputSchema: obj(map[string]any{
 				"name":  str("Collection name"),
 				"entry": map[string]any{"type": "object", "description": "The record's fields"},
-			}, "name", "entry")}, "name", toolCollectionAdd},
+				"line":  str("Instead of entry: the record as typed, `key: value; key: value`, or plain text (stored as text)"),
+			}, "name")}, "name", toolCollectionAdd},
+		{Tool{Name: "collection_convert", Effect: "write", Changes: []string{"collections", "trackers"},
+			Description: "Turn a records collection of habits into trackers: one tracker per distinct name, marked on the days its records hold. The records collection is left as it is; run it again and nothing changes. Use dry_run first to see what it would make.",
+			InputSchema: obj(map[string]any{
+				"name":        str("The records collection"),
+				"to":          enum("What to turn it into", "tracker"),
+				"dry_run":     boolean("Only say what it would make"),
+				"name_field":  str("The record field naming each habit (default: name, habit, title, tracker or text)"),
+				"dates_field": str("The record field holding the days it was done (default: the one field that holds days)"),
+			}, "name")}, "name", toolCollectionConvert},
 		{Tool{Name: "track", Effect: "write", Changes: []string{"trackers", "collections"},
 			Description: "Mark a tracker's day: on true fills it, false clears it, left out toggles.",
 			InputSchema: obj(map[string]any{
@@ -784,9 +795,18 @@ func toolReviewClose(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 }
 
 func toolCollectionCreate(p *Plugin, raw json.RawMessage) (*CallResult, error) {
-	var a struct{ Name, Kind, Description string }
+	var a struct{ Name, Kind, Description, Line string }
 	if err := decode(raw, &a); err != nil {
 		return nil, err
+	}
+	if a.Line != "" {
+		if a.Name != "" || a.Kind != "" {
+			return nil, argErr("give line, or name and kind, not both")
+		}
+		a.Name, a.Kind = store.ParseCollectionLine(a.Line)
+	}
+	if strings.TrimSpace(a.Name) == "" {
+		return nil, argErr("name is required")
 	}
 	meta, err := p.Store.CreateCollection(a.Name, a.Kind, a.Description)
 	if err != nil {
@@ -799,9 +819,20 @@ func toolCollectionAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	var a struct {
 		Name  string         `json:"name"`
 		Entry map[string]any `json:"entry"`
+		Line  string         `json:"line"`
 	}
 	if err := decode(raw, &a); err != nil {
 		return nil, err
+	}
+	if a.Line != "" {
+		if len(a.Entry) > 0 {
+			return nil, argErr("give entry or line, not both")
+		}
+		rec, err := store.ParseRecordLine(a.Line)
+		if err != nil {
+			return nil, err
+		}
+		a.Entry = rec
 	}
 	if len(a.Entry) == 0 {
 		return nil, argErr("entry must be a non-empty object")
@@ -810,6 +841,66 @@ func toolCollectionAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		return nil, err
 	}
 	return &CallResult{Content: "Added to " + a.Name + ".", Data: a.Entry}, nil
+}
+
+func toolCollectionConvert(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	var a struct {
+		Name       string `json:"name"`
+		To         string `json:"to"`
+		DryRun     bool   `json:"dry_run"`
+		NameField  string `json:"name_field"`
+		DatesField string `json:"dates_field"`
+	}
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.To != "" && a.To != model.KindTracker {
+		return nil, argErr("to must be tracker")
+	}
+	plan, err := p.Store.ConvertToTrackers(a.Name, store.ConvertOptions{NameField: a.NameField, DatesField: a.DatesField, DryRun: a.DryRun})
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	switch {
+	case a.DryRun:
+		fmt.Fprintf(&b, "Dry run: nothing written. Converting %s would:\n", plan.From)
+	case plan.Changed:
+		fmt.Fprintf(&b, "Converted %s (left as it is):\n", plan.From)
+	default:
+		fmt.Fprintf(&b, "Nothing to do: every tracker from %s is already there with its days.\n", plan.From)
+	}
+	dates := plan.DatesField
+	if dates == "" {
+		dates = "(none: no field holds days, so the trackers start empty)"
+	}
+	fmt.Fprintf(&b, "  name field: %s; days field: %s\n", plan.NameField, dates)
+	for _, t := range plan.Trackers {
+		verb := "create"
+		if t.Exists {
+			verb = "add to"
+		}
+		if !a.DryRun {
+			verb = map[string]string{"create": "created", "add to": "added to"}[verb]
+		}
+		if t.Exists && len(t.NewDays) == 0 {
+			fmt.Fprintf(&b, "  tracker %q is already there with every day its %d records hold\n", t.Name, t.Records)
+			continue
+		}
+		fmt.Fprintf(&b, "  %s tracker %q from %d records: %d new days", verb, t.Name, t.Records, len(t.NewDays))
+		if n := len(t.NewDays); n > 0 {
+			fmt.Fprintf(&b, " (%s to %s)", t.NewDays[0], t.NewDays[n-1])
+		}
+		if len(t.SkipDays) > 0 {
+			fmt.Fprintf(&b, "; not read as days: %s", strings.Join(t.SkipDays, ", "))
+		}
+		b.WriteString("\n")
+	}
+	res := &CallResult{Content: b.String(), Data: plan}
+	if a.DryRun || !plan.Changed {
+		res.Changed = []string{}
+	}
+	return res, nil
 }
 
 func toolTrack(p *Plugin, raw json.RawMessage) (*CallResult, error) {

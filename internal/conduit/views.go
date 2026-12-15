@@ -1,7 +1,9 @@
 package conduit
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -468,7 +470,8 @@ func (l *list) node() map[string]any {
 }
 
 func composeLine(placeholder, tool string, a map[string]any) map[string]any {
-	return map[string]any{"placeholder": placeholder, "plugin": map[string]any{"tool": tool, "args": a}}
+	// Conduit refuses a placeholder over 80 characters.
+	return map[string]any{"placeholder": clip(placeholder, 80), "plugin": map[string]any{"tool": tool, "args": a}}
 }
 
 // ─── Small nodes ────────────────────────────────────────────────────────────
@@ -981,6 +984,14 @@ func (v *viewer) migration() (string, map[string]any, error) {
 
 const trackerDays = 15
 
+// newTrackerLine is the list under the trackers: a line to type a new
+// tracker's name into.
+func newTrackerLine() map[string]any {
+	return map[string]any{"type": "list", "id": "bujo-trackers-new", "items": []any{},
+		"compose": composeLine("New tracker", "collection_create",
+			map[string]any{"name": "{{input.text}}", "kind": model.KindTracker})}
+}
+
 func (v *viewer) trackers() (string, map[string]any, error) {
 	idx, err := v.s.Collections()
 	if err != nil {
@@ -1019,50 +1030,82 @@ func (v *viewer) trackers() (string, map[string]any, error) {
 			map[string]any{"type": "stack", "axis": "h", "gap": 4, "children": squares})
 	}
 	if n == 0 {
-		return "Trackers", text("No trackers yet. A tracker is a collection with one mark per day: bujo collection create \"Walk Rex\" --kind tracker", "caption"), nil
+		return "Trackers", stack(
+			text("No trackers yet. A tracker is a habit with one square per day: type its name below, then tap a day to fill it.", "caption"),
+			newTrackerLine()), nil
 	}
+	kids = append(kids, newTrackerLine())
 	return fmt.Sprintf("Trackers · last %d days", trackerDays), stack(kids...), nil
 }
 
 // ─── Collections ────────────────────────────────────────────────────────────
 
+// Bounds on what the collections tile shows.
+const (
+	detailRecords   = 30  // records in a records collection's opened detail
+	detailRecordLen = 400 // characters of one record there
+	detailMarkDays  = 60  // days a tracker's detail counts back
+	colPages        = 8   // collections drawn with their own add line
+	colRecordRows   = 3   // newest records drawn under a records collection
+)
+
+// collections is the index of every collection, then a section for each
+// bullets and records collection with a line to add to it: its open
+// entries (or its newest records) above the line. Only the agreed list
+// vocabulary is used, so a client from before these sections works.
 func (v *viewer) collections() (string, map[string]any, error) {
 	idx, err := v.s.Collections()
 	if err != nil {
 		return "", nil, err
 	}
-	index := map[string]any{"type": "list", "id": "bujo-collections", "empty": "No collections yet", "max_rows": 12}
+	index := map[string]any{"type": "list", "id": "bujo-collections", "empty": "No collections yet", "max_rows": 12,
+		"compose": composeLine("New collection: a name; records: or tracker: before it for those", "collection_create",
+			map[string]any{"line": "{{input.text}}"})}
 	var rows, pages []any
-	shown := 0
 	for _, c := range idx.Collections {
-		row := map[string]any{"id": c.Slug, "title": c.Name, "meta": c.Kind, "icon": "folder"}
+		row := map[string]any{"id": c.Slug, "ref": c.Slug, "title": c.Name, "meta": c.Kind, "icon": "folder",
+			"leading": []string{}, "trailing": []string{}, "menu": []string{}}
 		if c.Description != "" {
 			row["subtitle"] = clip(c.Description, 200)
 		}
+		page := len(pages) < 2*colPages
 		switch c.Kind {
 		case model.KindBullets:
 			es, err := v.s.List(store.Filter{Scope: model.ScopeCollection, Collection: c.Name})
 			if err != nil {
 				return "", nil, err
 			}
-			open, _, _, _ := counts(es)
 			row["badge"] = fmt.Sprintf("%d", len(es))
 			row["detail"] = "**" + c.Name + "**\n\n" + p2md(v.p, es)
-			if open > 0 && shown < 3 {
-				shown++
-				l := v.newList("bujo-col-"+c.Slug, modeCollection, "", es)
-				l.maxRows = 8
+			if page {
+				var open []model.Entry
+				for _, e := range es {
+					if e.Status == model.StatusOpen || e.Status == model.StatusLogged {
+						open = append(open, e)
+					}
+				}
+				l := v.newList("bujo-col-"+c.Slug, modeCollection, "", open)
+				l.maxRows = 5
 				l.compose = composeLine("Add to "+c.Name, "log", map[string]any{"text": "{{input.text}}", "collection": c.Name})
 				pages = append(pages, label(c.Name), l.node())
 			}
 		case model.KindRecords:
-			if page, err := v.s.CollectionPage(&c); err == nil {
-				row["badge"] = fmt.Sprintf("%d", len(page.Records))
+			p, err := v.s.CollectionPage(&c)
+			if err != nil {
+				return "", nil, err
+			}
+			row["badge"] = fmt.Sprintf("%d", len(p.Records))
+			row["detail"] = "**" + c.Name + "**\n\n" + records2md(p.Records)
+			if page {
+				pages = append(pages, label(c.Name), recordsList(c, p.Records))
 			}
 		case model.KindTracker:
-			if days, err := v.s.TrackerDays(c.Slug); err == nil {
-				row["badge"] = fmt.Sprintf("%d", len(days))
+			days, err := v.s.TrackerDays(c.Slug)
+			if err != nil {
+				return "", nil, err
 			}
+			row["badge"] = fmt.Sprintf("%d", len(days))
+			row["detail"] = "**" + c.Name + "**\n\n" + v.marks2md(days)
 		}
 		rows = append(rows, row)
 	}
@@ -1073,14 +1116,151 @@ func (v *viewer) collections() (string, map[string]any, error) {
 	return fmt.Sprintf("Collections · %d", len(rows)), stack(append([]any{index}, pages...)...), nil
 }
 
+// recordsList is a records collection's newest records, read only, with a
+// line to type a new one into.
+func recordsList(c model.CollectionMeta, recs []map[string]any) map[string]any {
+	items := []any{}
+	for i := len(recs) - 1; i >= 0 && len(items) < colRecordRows; i-- {
+		line := recordLine(recs[i])
+		items = append(items, map[string]any{"id": fmt.Sprintf("r%d", i), "title": clip(line, 120), "icon": iconNote,
+			"detail": "- " + clip(recordMD(recs[i]), detailRecordLen), "leading": []string{}, "trailing": []string{}, "menu": []string{}})
+	}
+	n := map[string]any{"type": "list", "id": "bujo-rec-" + c.Slug, "max_rows": colRecordRows,
+		"empty": "No records yet", "items": items,
+		"compose": composeLine("Add to "+c.Name+": key: value; key: value", "collection_add",
+			map[string]any{"name": c.Name, "line": "{{input.text}}"})}
+	if len(recs) > colRecordRows {
+		n["max_rows"] = colRecordRows
+	}
+	return n
+}
+
+// recordKeys is a record's field names, sorted, with text first.
+func recordKeysOf(r map[string]any) []string {
+	keys := make([]string, 0, len(r))
+	for k := range r {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(a, b int) bool {
+		if (keys[a] == "text") != (keys[b] == "text") {
+			return keys[a] == "text"
+		}
+		return keys[a] < keys[b]
+	})
+	return keys
+}
+
+// recordLine is a record as plain text: key: value; key: value.
+func recordLine(r map[string]any) string {
+	var parts []string
+	for _, k := range recordKeysOf(r) {
+		val := strings.Join(strings.Fields(recordValue(r[k])), " ")
+		if k == "text" && len(r) == 1 {
+			return val
+		}
+		parts = append(parts, k+": "+val)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// recordMD is a record as Markdown: **key**: value · **key**: value.
+func recordMD(r map[string]any) string {
+	var parts []string
+	for _, k := range recordKeysOf(r) {
+		parts = append(parts, "**"+mdEscape(k)+"**: "+mdEscape(recordValue(r[k])))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // p2md is a collection's page as a Markdown checklist.
 func p2md(_ *Plugin, es []model.Entry) string {
 	if len(es) == 0 {
-		return "_Nothing on this page yet._"
+		return "_Nothing on this page yet. Type the first line under the collection below._"
 	}
 	var b strings.Builder
 	for _, e := range es {
 		b.WriteString("- " + Bullet(e) + " " + e.Text + "\n")
+	}
+	return b.String()
+}
+
+// records2md is a records collection as Markdown, one record a line, its
+// fields as **key**: value in the order of their names. The newest come
+// first, at most detailRecords of them, each clipped.
+func records2md(recs []map[string]any) string {
+	if len(recs) == 0 {
+		return "_No records yet. Type one under the collection below: key: value; key: value, or plain text._"
+	}
+	var b strings.Builder
+	n := 0
+	for i := len(recs) - 1; i >= 0 && n < detailRecords; i-- {
+		n++
+		b.WriteString("- " + clip(recordMD(recs[i]), detailRecordLen) + "\n")
+	}
+	if len(recs) > n {
+		fmt.Fprintf(&b, "\n_%d older records not shown._\n", len(recs)-n)
+	}
+	return b.String()
+}
+
+// recordValue is a record's value as one line of text.
+func recordValue(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case nil:
+		return ""
+	case bool, float64:
+		return fmt.Sprint(x)
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(raw)
+}
+
+// mdEscape keeps a value's characters from being read as Markdown.
+func mdEscape(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.NewReplacer("\\", "\\\\", "*", "\\*", "_", "\\_", "`", "\\`", "[", "\\[", "]", "\\]", "#", "\\#", "<", "\\<").Replace(s)
+}
+
+// marks2md says how a tracker has gone: the count over the last
+// detailMarkDays, then the marked days by month, newest month first.
+func (v *viewer) marks2md(days map[string]bool) string {
+	if len(days) == 0 {
+		return "_Not marked yet. Fill a day on the Trackers tile._"
+	}
+	from := v.now.AddDate(0, 0, -(detailMarkDays - 1)).Format("2006-01-02")
+	recent := 0
+	byMonth := map[string][]string{}
+	for d := range days {
+		if d >= from && d <= v.day() {
+			recent++
+		}
+		byMonth[d[:7]] = append(byMonth[d[:7]], d)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Marked on %d of the last %d days, %s in all.\n\n", recent, detailMarkDays, plural(len(days), "day", "days"))
+	months := make([]string, 0, len(byMonth))
+	for m := range byMonth {
+		months = append(months, m)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(months)))
+	for i, m := range months {
+		if i == 6 {
+			fmt.Fprintf(&b, "\n_%d earlier months not shown._\n", len(months)-i)
+			break
+		}
+		ds := byMonth[m]
+		sort.Strings(ds)
+		nums := make([]string, len(ds))
+		for k, d := range ds {
+			nums[k] = strings.TrimLeft(d[8:], "0")
+		}
+		t, _ := time.Parse("2006-01", m)
+		b.WriteString("- **" + t.Format("Jan 2006") + "**: " + strings.Join(nums, " ") + "\n")
 	}
 	return b.String()
 }
