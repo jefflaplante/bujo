@@ -878,7 +878,10 @@ func (v *viewer) future() (string, map[string]any, error) {
 		return "", nil, err
 	}
 	// The months ahead that have something, then anything overdue, then
-	// someday. Rows that were pulled or struck stay, marked.
+	// someday. A row that was pulled, finished or struck keeps its mark here
+	// for the day it was decided, so the mark is seen to land and can be
+	// taken back; after that it is history (bujo history, bujo stats). Someday
+	// has no date to age out by, so without this its decided rows pile up.
 	groups := map[string][]model.Entry{}
 	var keys []string
 	total := 0
@@ -909,6 +912,18 @@ func (v *viewer) future() (string, map[string]any, error) {
 		if !live && k != "someday" && k < v.month0() {
 			continue
 		}
+		copies := v.s.Copies(es)
+		kept := es[:0:0]
+		for _, e := range es {
+			if v.decidedBefore(e, copies) {
+				continue
+			}
+			kept = append(kept, e)
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		es = kept
 		if shown == 7 {
 			break
 		}
@@ -925,7 +940,7 @@ func (v *viewer) future() (string, map[string]any, error) {
 		}
 		l := v.newList(id, modeFuture, "", nil)
 		l.maxRows = 8
-		l.copies = v.s.Copies(es)
+		l.copies = copies
 		for _, e := range es {
 			it := l.add(e, 0, "")
 			if _, moved := l.copies[e.ID]; !moved && e.Date != "" {
@@ -943,6 +958,30 @@ func (v *viewer) future() (string, map[string]any, error) {
 	}
 	kids = append(kids, add.node())
 	return fmt.Sprintf("Future log · %d", total), stack(kids...), nil
+}
+
+// decidedBefore reports whether e got its final mark on an earlier day than
+// today: finished or struck then, or moved to a copy written then. A moved
+// row whose copy cannot be found has no day to go by and counts as earlier.
+func (v *viewer) decidedBefore(e model.Entry, copies map[string]model.Entry) bool {
+	var at time.Time
+	switch e.Status {
+	case model.StatusCompleted:
+		if e.Completed != nil {
+			at = *e.Completed
+		}
+	case model.StatusCancelled:
+		if e.Cancelled != nil {
+			at = *e.Cancelled
+		}
+	case model.StatusMigrated, model.StatusScheduled:
+		if c, ok := copies[e.ID]; ok {
+			at = c.Created
+		}
+	default:
+		return false
+	}
+	return at.IsZero() || at.In(v.now.Location()).Format("2006-01-02") < v.day()
 }
 
 // ─── Monthly migration ──────────────────────────────────────────────────────
