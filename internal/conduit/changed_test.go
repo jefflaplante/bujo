@@ -271,7 +271,7 @@ func (f *fixture) stripRecordIDs(t *testing.T, slug string) {
 	if err := os.WriteFile(path, out, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", f.p.Store.Dir, "commit", "-qam", "test: records without ids").Run(); err != nil {
+	if err := exec.Command("git", "-C", f.p.Store.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "test: records without ids").Run(); err != nil {
 		t.Fatal(err)
 	}
 	// A store reads each file once: start again from what is on disk.

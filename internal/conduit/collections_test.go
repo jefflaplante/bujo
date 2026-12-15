@@ -369,7 +369,7 @@ func TestManageACollection(t *testing.T) {
 		t.Errorf("sheet of a deleted collection: %q %v", title, sheet)
 	}
 	// And the journal's history brings it back.
-	if out, err := exec.Command("git", "-C", f.p.Store.Dir, "revert", "--no-edit", "HEAD").CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "-C", f.p.Store.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "revert", "--no-edit", "HEAD").CombinedOutput(); err != nil {
 		t.Fatalf("git revert: %v %s", err, out)
 	}
 	f.p.Store = store.New(f.p.Store.Dir)
