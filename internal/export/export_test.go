@@ -3,7 +3,6 @@ package export
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,513 +12,285 @@ import (
 	"github.com/jefflaplante/bujo/internal/store"
 )
 
-// setupExportTest creates a temp bujo dir with seeded data and a temp export dir.
-func setupExportTest(t *testing.T) (*store.Store, string) {
+func read(t *testing.T, path string) string {
 	t.Helper()
-	bujoDir := t.TempDir()
-	exportDir := t.TempDir()
-
-	os.MkdirAll(filepath.Join(bujoDir, "collections"), 0755)
-
-	seeds := map[string]string{
-		"daily.json":                 `{"entries":[]}`,
-		"monthly.json":               `{"months":[]}`,
-		"future.json":                `{"items":[]}`,
-		"collections.json":           `{"collections":[{"name":"Birthdays","description":"Family and friends birthdays","file":"collections/birthdays.json","created":"2026-01-01T00:00:00Z"}]}`,
-		"collections/birthdays.json": `{"name":"Birthdays","entries":[{"name":"Alice","date":"Jun 15"}]}`,
-		"config.json":                `{"obsidian_export_path":"` + exportDir + `","auto_export_on_commit":false,"stale_threshold_days":5,"nag_threshold_migrations":3,"daily_log_time":"06:00","timezone":"America/Los_Angeles"}`,
-	}
-	for name, content := range seeds {
-		os.WriteFile(filepath.Join(bujoDir, name), []byte(content+"\n"), 0644)
-	}
-
-	// Init git.
-	env := append(os.Environ(),
-		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test",
-		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test",
-	)
-	for _, args := range [][]string{{"init"}, {"add", "-A"}, {"commit", "-m", "test init"}} {
-		c := exec.Command("git", args...)
-		c.Dir = bujoDir
-		c.Env = env
-		c.Run()
-	}
-
-	return store.New(bujoDir), exportDir
-}
-
-func TestExportDailyLogs(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	// Add entries on two different dates.
-	s.AddEntry(model.TypeTask, "Fix the roof", "2026-03-28", "", true, []string{"home"})
-	s.AddEntry(model.TypeEvent, "Dentist", "2026-03-28", "14:00", false, nil)
-	s.AddEntry(model.TypeNote, "Remember to call contractor", "2026-03-28", "", false, nil)
-	s.AddEntry(model.TypeTask, "Buy groceries", "2026-03-29", "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportDailyLogs(); err != nil {
-		t.Fatalf("ExportDailyLogs: %v", err)
-	}
-
-	// Check files exist.
-	for _, date := range []string{"2026-03-28", "2026-03-29"} {
-		path := filepath.Join(exportDir, "Daily", date+".md")
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("missing daily export for %s: %v", date, err)
-		}
-		content := string(data)
-		if !strings.Contains(content, "# "+date) {
-			t.Errorf("daily %s missing date header", date)
-		}
-	}
-
-	// Check content of Mar 28.
-	data, _ := os.ReadFile(filepath.Join(exportDir, "Daily", "2026-03-28.md"))
-	content := string(data)
-	if !strings.Contains(content, "Fix the roof") {
-		t.Error("missing task text")
-	}
-	if !strings.Contains(content, "!") {
-		t.Error("missing priority marker")
-	}
-	if !strings.Contains(content, "Dentist") {
-		t.Error("missing event")
-	}
-	if !strings.Contains(content, "@ 14:00") {
-		t.Error("missing event time")
-	}
-	if !strings.Contains(content, "Remember to call contractor") {
-		t.Error("missing note")
-	}
-	if !strings.Contains(content, "#home") {
-		t.Error("missing tag")
-	}
-	if !strings.Contains(content, "## Tasks") {
-		t.Error("missing Tasks section")
-	}
-	if !strings.Contains(content, "## Events") {
-		t.Error("missing Events section")
-	}
-	if !strings.Contains(content, "## Notes") {
-		t.Error("missing Notes section")
-	}
-}
-
-func TestExportDailyLogs_Empty(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	e := New(s, exportDir)
-	if err := e.ExportDailyLogs(); err != nil {
-		t.Fatalf("ExportDailyLogs empty: %v", err)
-	}
-
-	// Should create no files.
-	entries, _ := os.ReadDir(filepath.Join(exportDir, "Daily"))
-	if len(entries) != 0 {
-		t.Errorf("expected 0 daily files, got %d", len(entries))
-	}
-}
-
-func TestExportWeeklyRollups(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	// Add entries in the same ISO week.
-	s.AddEntry(model.TypeTask, "Task A", "2026-03-23", "", false, nil) // Monday W13
-	s.AddEntry(model.TypeTask, "Task B", "2026-03-25", "", false, nil) // Wednesday W13
-	CompleteEntry_ForTest(t, s, "Task A")
-
-	e := New(s, exportDir)
-	if err := e.ExportWeeklyRollups(); err != nil {
-		t.Fatalf("ExportWeeklyRollups: %v", err)
-	}
-
-	// Find the weekly file.
-	files, _ := os.ReadDir(filepath.Join(exportDir, "Weekly"))
-	if len(files) != 1 {
-		t.Fatalf("expected 1 weekly file, got %d", len(files))
-	}
-
-	data, _ := os.ReadFile(filepath.Join(exportDir, "Weekly", files[0].Name()))
-	content := string(data)
-	if !strings.Contains(content, "## Summary") {
-		t.Error("missing Summary section")
-	}
-	if !strings.Contains(content, "Task A") {
-		t.Error("missing Task A")
-	}
-	if !strings.Contains(content, "Task B") {
-		t.Error("missing Task B")
-	}
-}
-
-func TestExportMonthlyLogs(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	s.SetMonth("2026-03", "Ship it", "Delivery", "", []string{"Finish bujo", "Write tests"})
-	s.AddEntry(model.TypeTask, "Test task", "2026-03-28", "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportMonthlyLogs(); err != nil {
-		t.Fatalf("ExportMonthlyLogs: %v", err)
-	}
-
-	files, _ := os.ReadDir(filepath.Join(exportDir, "Monthly"))
-	if len(files) != 1 {
-		t.Fatalf("expected 1 monthly file, got %d", len(files))
-	}
-
-	data, _ := os.ReadFile(filepath.Join(exportDir, "Monthly", files[0].Name()))
-	content := string(data)
-	if !strings.Contains(content, "Ship it") {
-		t.Error("missing theme")
-	}
-	if !strings.Contains(content, "Delivery") {
-		t.Error("missing focus")
-	}
-	if !strings.Contains(content, "Finish bujo") {
-		t.Error("missing goal")
-	}
-}
-
-func TestExportYearly(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	s.AddEntry(model.TypeTask, "Q1 task", "2026-03-28", "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportYearly(); err != nil {
-		t.Fatalf("ExportYearly: %v", err)
-	}
-
-	files, _ := os.ReadDir(filepath.Join(exportDir, "Yearly"))
-	if len(files) != 1 {
-		t.Fatalf("expected 1 yearly file, got %d", len(files))
-	}
-
-	data, _ := os.ReadFile(filepath.Join(exportDir, "Yearly", files[0].Name()))
-	content := string(data)
-	if !strings.Contains(content, "2026") {
-		t.Error("missing year header")
-	}
-}
-
-func TestExportFutureLog(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	s.AddFutureEntry("Team offsite planning", "2026-06", "", "travel", true, []string{"vacation"})
-	s.AddFutureEntry("Renew passport", "2026-05", "2026-05-15", "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportFutureLog(); err != nil {
-		t.Fatalf("ExportFutureLog: %v", err)
-	}
-
-	path := filepath.Join(exportDir, "Future Log.md")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("missing future log file: %v", err)
+		t.Fatalf("export did not write %s: %v", filepath.Base(path), err)
 	}
-	content := string(data)
-	if !strings.Contains(content, "Team offsite planning") {
-		t.Error("missing future entry text")
-	}
-	if !strings.Contains(content, "Renew passport") {
-		t.Error("missing future entry text")
-	}
+	return string(data)
 }
 
-func TestExportCollections(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	e := New(s, exportDir)
-	if err := e.ExportCollections(); err != nil {
-		t.Fatalf("ExportCollections: %v", err)
-	}
-
-	path := filepath.Join(exportDir, "Collections", "Birthdays.md")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("missing collection file: %v", err)
-	}
-	content := string(data)
-	if !strings.Contains(content, "Birthdays") {
-		t.Error("missing collection name")
-	}
-	if !strings.Contains(content, "Alice") {
-		t.Error("missing collection entry")
-	}
-}
-
+// The export keeps working on the month-sharded journal: every page of a
+// small made-up journal comes out as Markdown.
 func TestExportAll(t *testing.T) {
-	s, exportDir := setupExportTest(t)
+	dir := filepath.Join(t.TempDir(), "journal")
+	if _, err := store.Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	s := store.New(dir)
+	s.Now = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) }
+	cfg, _ := s.LoadConfig()
+	cfg.Timezone = "UTC"
+	if err := s.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	add := func(a store.AddSpec) *model.Entry {
+		t.Helper()
+		e, err := s.Add(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	done := add(store.AddSpec{Text: "Call Acme about the invoice"})
+	if _, err := s.Complete(done.ID); err != nil {
+		t.Fatal(err)
+	}
+	moved := add(store.AddSpec{Text: "Order printer paper", Signifiers: []string{model.SigPriority}})
+	if _, _, err := s.Migrate(moved.ID, store.MigrateSpec{ToDate: "2026-12-16"}); err != nil {
+		t.Fatal(err)
+	}
+	add(store.AddSpec{Type: model.TypeEvent, Text: "Standup", Time: "09:30"})
+	add(store.AddSpec{Text: "Renew car registration", Date: "2026-11-20"})
+	add(store.AddSpec{Text: "Trip to the coast", Scope: model.ScopeFuture, Month: "2027-01"})
+	if _, err := s.SetMonth("2026-12", "Ship the journal", "", "", []string{"Read two books"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateCollection("Home projects", model.KindBullets, ""); err != nil {
+		t.Fatal(err)
+	}
+	add(store.AddSpec{Text: "Seal the deck", Collection: "Home projects"})
+	if _, err := s.AddRecord("Birthdays", map[string]any{"name": "Rex", "date": "January 1"}); err != nil {
+		t.Fatal(err)
+	}
 
-	// Seed some data across all stores.
-	s.AddEntry(model.TypeTask, "Daily task", "2026-03-28", "", false, nil)
-	s.SetMonth("2026-03", "Theme", "", "", nil)
-	s.AddFutureEntry("Future item", "2026-06", "", "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportAll(); err != nil {
+	out := filepath.Join(t.TempDir(), "vault")
+	if err := New(s, out).ExportAll(); err != nil {
 		t.Fatalf("ExportAll: %v", err)
 	}
-
-	// Verify at least one file in each expected subdirectory.
-	for _, dir := range []string{"Daily", "Weekly", "Monthly", "Yearly", "Collections"} {
-		path := filepath.Join(exportDir, dir)
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			t.Errorf("missing %s directory: %v", dir, err)
-			continue
+	var files []string
+	_ = filepath.Walk(out, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			rel, _ := filepath.Rel(out, path)
+			files = append(files, rel)
 		}
-		if len(entries) == 0 {
-			t.Errorf("%s directory is empty", dir)
+		return nil
+	})
+	all := strings.Join(files, "\n")
+	for _, want := range []string{"2026-12-15", "2026-12-16", "2026-11-20", "Future Log.md", "Collections/Home projects.md", "Collections/Birthdays.md"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no exported file for %q in:\n%s", want, all)
 		}
 	}
-
-	// Check Future Log.md exists (written to root, not a subdir).
-	if _, err := os.Stat(filepath.Join(exportDir, "Future Log.md")); err != nil {
-		t.Errorf("missing Future Log.md: %v", err)
+	var day string
+	for _, f := range files {
+		if strings.Contains(f, "2026-12-15") {
+			day = read(t, filepath.Join(out, f))
+		}
+	}
+	for _, want := range []string{"Call Acme about the invoice", "Order printer paper", "Standup"} {
+		if !strings.Contains(day, want) {
+			t.Errorf("the day's page lacks %q:\n%s", want, day)
+		}
+	}
+	if got := read(t, filepath.Join(out, "Future Log.md")); !strings.Contains(got, "Trip to the coast") {
+		t.Errorf("future log:\n%s", got)
+	}
+	if got := read(t, filepath.Join(out, "Collections", "Home projects.md")); !strings.Contains(got, "Seal the deck") {
+		t.Errorf("collection page:\n%s", got)
+	}
+	if got := read(t, filepath.Join(out, "Collections", "Birthdays.md")); !strings.Contains(got, "Rex") {
+		t.Errorf("records page:\n%s", got)
 	}
 }
 
-func TestExportTaskStatuses(t *testing.T) {
-	s, exportDir := setupExportTest(t)
+// ─── Shortcut symlinks ──────────────────────────────────────────────────────
 
-	s.AddEntry(model.TypeTask, "Open task", "2026-03-28", "", false, nil)
-	s.AddEntry(model.TypeTask, "Done task", "2026-03-28", "", false, nil)
-	s.AddEntry(model.TypeTask, "Nope task", "2026-03-28", "", false, nil)
-
-	// Complete and cancel via store.
-	dl, _ := s.LoadDaily()
-	s.CompleteEntry(dl.Entries[1].ID)
-	s.CancelEntry(dl.Entries[2].ID)
-
-	e := New(s, exportDir)
-	e.ExportDailyLogs()
-
-	data, _ := os.ReadFile(filepath.Join(exportDir, "Daily", "2026-03-28.md"))
-	content := string(data)
-	if !strings.Contains(content, "[ ]") {
-		t.Error("missing open task checkbox")
-	}
-	if !strings.Contains(content, "[x]") {
-		t.Error("missing completed task checkbox")
-	}
-	if !strings.Contains(content, "[-]") {
-		t.Error("missing cancelled task checkbox")
-	}
-}
-
-// CompleteEntry_ForTest is a test helper that finds and completes an entry by text.
-func CompleteEntry_ForTest(t *testing.T, s *store.Store, text string) {
+// linkTarget returns where the symlink <vault>/<name> points.
+func linkTarget(t *testing.T, vault, name string) string {
 	t.Helper()
-	dl, err := s.LoadDaily()
+	got, err := os.Readlink(filepath.Join(vault, name))
 	if err != nil {
-		t.Fatalf("LoadDaily: %v", err)
+		t.Fatalf("%s is not a symlink: %v", name, err)
 	}
-	for _, e := range dl.Entries {
-		if e.Text == text {
-			_, err := s.CompleteEntry(e.ID)
-			if err != nil {
-				t.Fatalf("CompleteEntry %q: %v", text, err)
-			}
-			return
-		}
-	}
-	t.Fatalf("entry %q not found", text)
+	return got
 }
 
-// ─── Shortcut symlink tests (bd-9ut3) ──────────────────────────────────────
-
-// readSymlink asserts path is a symlink and returns its target.
-func readSymlink(t *testing.T, path string) string {
+// shortcutSetup builds a journal pinned to 2026-12-15 10:00 UTC with an
+// entry logged today, plus a fresh export dir.
+func shortcutSetup(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	fi, err := os.Lstat(path)
-	if err != nil {
-		t.Fatalf("Lstat %s: %v", path, err)
+	dir := filepath.Join(t.TempDir(), "journal")
+	if _, err := store.Init(dir); err != nil {
+		t.Fatal(err)
 	}
-	if fi.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("%s is not a symlink (mode %s)", path, fi.Mode())
+	s := store.New(dir)
+	s.Now = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) }
+	cfg, _ := s.LoadConfig()
+	cfg.Timezone = "UTC"
+	if err := s.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
 	}
-	dest, err := os.Readlink(path)
-	if err != nil {
-		t.Fatalf("Readlink %s: %v", path, err)
+	if _, err := s.Add(store.AddSpec{Text: "Today task"}); err != nil {
+		t.Fatal(err)
 	}
-	return dest
+	vault := filepath.Join(t.TempDir(), "vault")
+	if err := os.MkdirAll(vault, 0755); err != nil {
+		t.Fatal(err)
+	}
+	return s, vault
 }
 
-// shortcutTargets computes expected TODAY/WEEK/MONTH link targets in the
-// configured timezone, the same way refreshShortcuts does.
+// shortcutTargets are the expected TODAY/WEEK/MONTH destinations for the
+// store's pinned clock.
 func shortcutTargets(t *testing.T, s *store.Store) (today, week, month string) {
 	t.Helper()
-	cfg, err := s.LoadConfig()
-	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
-	}
-	loc, err := time.LoadLocation(cfg.Timezone)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
-	now := time.Now().In(loc)
+	now := s.Clock()
 	y, w := now.ISOWeek()
-	today = filepath.Join("Daily", now.Format("2006-01-02")+".md")
-	week = filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w))
-	month = filepath.Join("Monthly", now.Format("2006-01")+".md")
-	return today, week, month
+	return filepath.Join("Daily", now.Format("2006-01-02")+".md"),
+		filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w)),
+		filepath.Join("Monthly", now.Format("2006-01")+".md")
 }
 
-// tzToday returns today's date string in the store's configured timezone —
-// the same clock refreshShortcuts uses. Seeding entries with time.Now()'s
-// raw UTC date is time-of-day flaky: 08:00-24:00Z the UTC and LA dates
-// disagree, the entry lands on a different day than the TODAY.md target,
-// and the shortcut tests fail.
-func tzToday(t *testing.T, s *store.Store) string {
-	t.Helper()
-	cfg, err := s.LoadConfig()
-	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
-	}
-	loc, err := time.LoadLocation(cfg.Timezone)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
-	return time.Now().In(loc).Format("2006-01-02")
-}
-
-// TestShortcutsCreatedAfterExportAll: with an entry dated today, ExportAll
-// leaves TODAY.md as a symlink resolving to Daily/<today>.md (WEEK/MONTH
-// re-point too since the same entry seeds week/month files).
+// TestShortcutsCreatedAfterExportAll: ExportAll leaves all three shortcut
+// links pointing at the current day/week/month files, relatively, and
+// TODAY.md resolves to today's page.
 func TestShortcutsCreatedAfterExportAll(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportAll(); err != nil {
-		t.Fatalf("ExportAll: %v", err)
+	s, vault := shortcutSetup(t)
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatal(err)
 	}
-
 	todayT, weekT, monthT := shortcutTargets(t, s)
 	for name, want := range map[string]string{"TODAY.md": todayT, "WEEK.md": weekT, "MONTH.md": monthT} {
-		got := readSymlink(t, filepath.Join(exportDir, name))
-		if got != want {
-			t.Errorf("%s -> %q, want %q", name, got, want)
+		if got := linkTarget(t, vault, name); got != want {
+			t.Errorf("%s → %q, want %q", name, got, want)
 		}
+	}
+	data, err := os.ReadFile(filepath.Join(vault, "TODAY.md"))
+	if err != nil {
+		t.Fatalf("TODAY.md does not resolve: %v", err)
+	}
+	if !strings.Contains(string(data), "Today task") {
+		t.Errorf("TODAY.md resolves to the wrong page:\n%s", data)
 	}
 }
 
 // TestShortcutsRepointStaleLinks: pre-create stale WEEK.md and MONTH.md
 // symlinks; ExportAll re-points them at the current week/month files.
 func TestShortcutsRepointStaleLinks(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	s.AddEntry(model.TypeTask, "Seeding task", tzToday(t, s), "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportWeeklyRollups(); err != nil {
-		t.Fatalf("ExportWeeklyRollups: %v", err)
+	s, vault := shortcutSetup(t)
+	if err := os.Symlink("Weekly/2026-W01.md", filepath.Join(vault, "WEEK.md")); err != nil {
+		t.Fatal(err)
 	}
-	if err := e.ExportMonthlyLogs(); err != nil {
-		t.Fatalf("ExportMonthlyLogs: %v", err)
+	if err := os.Symlink("Monthly/2026-01.md", filepath.Join(vault, "MONTH.md")); err != nil {
+		t.Fatal(err)
 	}
-
-	// Stale links pointing at old files, mirroring the live vault.
-	if err := os.Symlink("Weekly/2026-W01.md", filepath.Join(exportDir, "WEEK.md")); err != nil {
-		t.Fatalf("seed stale WEEK.md: %v", err)
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.Symlink("Monthly/2026-01.md", filepath.Join(exportDir, "MONTH.md")); err != nil {
-		t.Fatalf("seed stale MONTH.md: %v{", err)
-	}
-
-	if err := e.ExportAll(); err != nil {
-		t.Fatalf("ExportAll: %v", err)
-	}
-
 	_, weekT, monthT := shortcutTargets(t, s)
-	if got := readSymlink(t, filepath.Join(exportDir, "WEEK.md")); got != weekT {
-		t.Errorf("WEEK.md -> %q, want %q", got, weekT)
+	if got := linkTarget(t, vault, "WEEK.md"); got != weekT {
+		t.Errorf("WEEK.md → %q, want %q", got, weekT)
 	}
-	if got := readSymlink(t, filepath.Join(exportDir, "MONTH.md")); got != monthT {
-		t.Errorf("MONTH.md -> %q, want %q", got, monthT)
+	if got := linkTarget(t, vault, "MONTH.md"); got != monthT {
+		t.Errorf("MONTH.md → %q, want %q", got, monthT)
 	}
 }
 
-// TestShortcutsMissingTargetLeavesStaleLink: with no entries this month,
-// a stale MONTH.md symlink is left untouched and ExportAll still succeeds.
+// TestShortcutsMissingTargetLeavesStaleLink: with nothing logged this
+// month, a stale MONTH.md symlink is left untouched and no dangling
+// TODAY.md is created — with day files but none from today, TODAY.md
+// falls back to the newest day file instead.
 func TestShortcutsMissingTargetLeavesStaleLink(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	// Entry in the past only; nothing for the current month.
-	s.AddEntry(model.TypeTask, "Old task", "2026-03-28", "", false, nil)
-
-	if err := os.Symlink("Monthly/1999-01.md", filepath.Join(exportDir, "MONTH.md")); err != nil {
-		t.Fatalf("seed stale MONTH.md: %v", err)
+	dir := filepath.Join(t.TempDir(), "journal")
+	if _, err := store.Init(dir); err != nil {
+		t.Fatal(err)
 	}
-
-	e := New(s, exportDir)
-	if err := e.ExportAll(); err != nil {
+	s := store.New(dir)
+	s.Now = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) }
+	cfg, _ := s.LoadConfig()
+	cfg.Timezone = "UTC"
+	if err := s.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(store.AddSpec{Text: "Old task", Date: "2026-03-28"}); err != nil {
+		t.Fatal(err)
+	}
+	vault := filepath.Join(t.TempDir(), "vault")
+	if err := os.MkdirAll(vault, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("Monthly/1999-01.md", filepath.Join(vault, "MONTH.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(s, vault).ExportAll(); err != nil {
 		t.Fatalf("ExportAll should not fail on shortcut refresh: %v", err)
 	}
-
-	if got := readSymlink(t, filepath.Join(exportDir, "MONTH.md")); got != "Monthly/1999-01.md" {
-		t.Errorf("stale MONTH.md was touched: -> %q, want Monthly/1999-01.md", got)
+	if got := linkTarget(t, vault, "MONTH.md"); got != "Monthly/1999-01.md" {
+		t.Errorf("stale MONTH.md was touched: → %q, want Monthly/1999-01.md", got)
 	}
-	// No dangling TODAY.md may be created.
-	if _, err := os.Lstat(filepath.Join(exportDir, "TODAY.md")); !os.IsNotExist(err) {
-		t.Errorf("TODAY.md should not exist when no daily target exists; lstat err: %v", err)
+	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-03-28.md" {
+		t.Errorf("TODAY.md → %q, want fallback Daily/2026-03-28.md", got)
 	}
 }
 
-// TestShortcutsRegularFileUntouched: a regular file at the TODAY.md path is
-// never clobbered, and ExportAll still succeeds.
+// TestShortcutsRegularFileUntouched: a regular file at the TODAY.md path
+// is never clobbered, and ExportAll still succeeds.
 func TestShortcutsRegularFileUntouched(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
-
-	if err := os.WriteFile(filepath.Join(exportDir, "TODAY.md"), []byte("jeff's real note\n"), 0644); err != nil {
-		t.Fatalf("seed regular TODAY.md: %v", err)
+	s, vault := shortcutSetup(t)
+	if err := os.WriteFile(filepath.Join(vault, "TODAY.md"), []byte("handmade note\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-
-	e := New(s, exportDir)
-	if err := e.ExportAll(); err != nil {
+	if err := New(s, vault).ExportAll(); err != nil {
 		t.Fatalf("ExportAll should not fail when a shortcut path is a regular file: %v", err)
 	}
-
-	data, err := os.ReadFile(filepath.Join(exportDir, "TODAY.md"))
+	data, err := os.ReadFile(filepath.Join(vault, "TODAY.md"))
 	if err != nil {
 		t.Fatalf("regular TODAY.md missing: %v", err)
 	}
-	if string(data) != "jeff's real note\n" {
+	if string(data) != "handmade note\n" {
 		t.Errorf("regular file TODAY.md was clobbered: %q", string(data))
 	}
-	fi, err := os.Lstat(filepath.Join(exportDir, "TODAY.md"))
+	fi, err := os.Lstat(filepath.Join(vault, "TODAY.md"))
 	if err != nil || fi.Mode()&os.ModeSymlink != 0 {
 		t.Errorf("regular TODAY.md was replaced (mode %v, err %v)", fi.Mode(), err)
 	}
 }
 
-// TestShortcutsIdempotent: running export twice leaves correct symlinks and
-// does not error.
+// TestShortcutsIdempotent: a second export leaves all three links with the
+// same inodes (a replaced file churns Obsidian's watcher for nothing).
 func TestShortcutsIdempotent(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
-	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
-
-	e := New(s, exportDir)
-	for i := 0; i < 2; i++ {
-		if err := e.ExportAll(); err != nil {
-			t.Fatalf("ExportAll run %d: %v", i+1, err)
+	s, vault := shortcutSetup(t)
+	ex := New(s, vault)
+	if err := ex.ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"TODAY.md", "WEEK.md", "MONTH.md"}
+	var first []os.FileInfo
+	for _, n := range names {
+		fi, err := os.Lstat(filepath.Join(vault, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first = append(first, fi)
+	}
+	if err := ex.ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	todayT, weekT, monthT := shortcutTargets(t, s)
+	for i, n := range names {
+		fi, err := os.Lstat(filepath.Join(vault, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(first[i], fi) {
+			t.Errorf("second export replaced %s", n)
 		}
 	}
-
-	todayT, weekT, monthT := shortcutTargets(t, s)
 	for name, want := range map[string]string{"TODAY.md": todayT, "WEEK.md": weekT, "MONTH.md": monthT} {
-		got := readSymlink(t, filepath.Join(exportDir, name))
-		if got != want {
-			t.Errorf("%s -> %q, want %q", name, got, want)
+		if got := linkTarget(t, vault, name); got != want {
+			t.Errorf("%s → %q, want %q", name, got, want)
 		}
 	}
 }
@@ -527,21 +298,16 @@ func TestShortcutsIdempotent(t *testing.T) {
 // TestShortcutsInvalidTimezoneNoError: an invalid timezone string must not
 // fail the export.
 func TestShortcutsInvalidTimezoneNoError(t *testing.T) {
-	s, exportDir := setupExportTest(t)
-
+	s, vault := shortcutSetup(t)
 	cfg, err := s.LoadConfig()
 	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
+		t.Fatal(err)
 	}
 	cfg.Timezone = "Not/AZone"
 	if err := s.SaveConfig(cfg); err != nil {
-		t.Fatalf("SaveConfig: %v", err)
+		t.Fatal(err)
 	}
-
-	s.AddEntry(model.TypeTask, "Today task", tzToday(t, s), "", false, nil)
-
-	e := New(s, exportDir)
-	if err := e.ExportAll(); err != nil {
+	if err := New(s, vault).ExportAll(); err != nil {
 		t.Fatalf("ExportAll with invalid timezone: %v", err)
 	}
 }

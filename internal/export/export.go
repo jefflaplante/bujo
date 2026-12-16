@@ -26,7 +26,8 @@ func New(s *store.Store, outDir string) *Exporter {
 }
 
 // ExportAll generates all markdown views: daily, weekly, monthly, yearly,
-// future log, and collections.
+// future log, and collections, then repoints the TODAY.md shortcut at the
+// vault root so it always opens the current day's page.
 func (e *Exporter) ExportAll() error {
 	if err := e.ExportDailyLogs(); err != nil {
 		return fmt.Errorf("daily export: %w", err)
@@ -57,101 +58,6 @@ func (e *Exporter) ExportAll() error {
 	return nil
 }
 
-// ─── Shortcut Symlinks ──────────────────────────────────────────────────────
-
-// shortcut describes one root-level symlink that always points at the
-// current view file.
-type shortcut struct {
-	name string // link path inside the vault root, e.g. "TODAY.md"
-	dest string // relative target, e.g. "Daily/2026-12-11.md"
-}
-
-// currentShortcuts computes the three shortcut links for the current date,
-// ISO week and month in the configured timezone (UTC fallback).
-func (e *Exporter) currentShortcuts() ([]shortcut, error) {
-	var loc *time.Location
-	cfg, err := e.Store.LoadConfig()
-	if err != nil {
-		return nil, fmt.Errorf("loading config: %w", err)
-	}
-	if cfg.Timezone != "" {
-		if l, err := time.LoadLocation(cfg.Timezone); err == nil {
-			loc = l
-		}
-	}
-	if loc == nil {
-		loc = time.UTC
-	}
-	now := time.Now().In(loc)
-	y, w := now.ISOWeek()
-	return []shortcut{
-		{name: "TODAY.md", dest: filepath.Join("Daily", now.Format("2006-01-02")+".md")},
-		{name: "WEEK.md", dest: filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w))},
-		{name: "MONTH.md", dest: filepath.Join("Monthly", now.Format("2006-01")+".md")},
-	}, nil
-}
-
-// refreshShortcuts maintains TODAY.md / WEEK.md / MONTH.md in the vault root
-// so they always resolve to the current day/week/month view files.
-//
-// Rules per shortcut:
-//   - target file missing: leave any existing link untouched (no dangling
-//     links, no deletions) — not an error
-//   - already a symlink to the correct target: no-op
-//   - regular file or directory at the link path: skip (never clobber real
-//     files) — not an error
-//   - otherwise (stale symlink or missing link): (re)create with a relative
-//     target
-func (e *Exporter) refreshShortcuts() error {
-	shortcuts, err := e.currentShortcuts()
-	if err != nil {
-		return err
-	}
-
-	for _, sc := range shortcuts {
-		linkPath := filepath.Join(e.OutDir, sc.name)
-		fi, err := os.Lstat(linkPath)
-
-		switch {
-		case err == nil && fi.Mode()&os.ModeSymlink != 0:
-			// Existing symlink: recreate only if it points elsewhere and
-			// the new target actually exists (else leave untouched).
-			if cur, err := os.Readlink(linkPath); err == nil && cur == sc.dest {
-				continue // already correct, no-op
-			}
-			if _, err := os.Stat(filepath.Join(e.OutDir, sc.dest)); err != nil {
-				continue // target missing: keep the existing link as-is
-			}
-			if err := os.Remove(linkPath); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("removing stale symlink %s: %w", sc.name, err)
-			}
-			if err := os.Symlink(sc.dest, linkPath); err != nil {
-				return fmt.Errorf("creating symlink %s -> %s: %w", sc.name, sc.dest, err)
-			}
-			if e.Verbose {
-				fmt.Printf("  → %s -> %s\n", sc.name, sc.dest)
-			}
-		case err == nil:
-			// Regular file or directory: never clobber real files.
-			continue
-		case os.IsNotExist(err):
-			// No link yet: create only if the target file exists.
-			if _, err := os.Stat(filepath.Join(e.OutDir, sc.dest)); err != nil {
-				continue // target missing: skip silently
-			}
-			if err := os.Symlink(sc.dest, linkPath); err != nil {
-				return fmt.Errorf("creating symlink %s -> %s: %w", sc.name, sc.dest, err)
-			}
-			if e.Verbose {
-				fmt.Printf("  → %s -> %s\n", sc.name, sc.dest)
-			}
-		default:
-			return fmt.Errorf("lstat %s: %w", sc.name, err)
-		}
-	}
-	return nil
-}
-
 // writeFile creates parent dirs and writes content.
 func (e *Exporter) writeFile(relPath, content string) error {
 	path := filepath.Join(e.OutDir, relPath)
@@ -169,7 +75,7 @@ func (e *Exporter) writeFile(relPath, content string) error {
 // ExportDailyLogs writes one markdown file per day that has entries.
 // Files land in Daily/YYYY-MM-DD.md
 func (e *Exporter) ExportDailyLogs() error {
-	dl, err := e.Store.LoadDaily()
+	dl, err := e.daily()
 	if err != nil {
 		return err
 	}
@@ -250,19 +156,21 @@ func renderTaskLine(t model.Entry) string {
 		check = "[x]"
 	} else if t.Status == model.StatusCancelled {
 		check = "[-]"
-	} else if t.Status == model.StatusMigratedToFuture {
+	} else if t.Status == model.StatusMigrated {
 		check = "[>]"
+	} else if t.Status == model.StatusScheduled {
+		check = "[<]"
 	}
 
 	line := fmt.Sprintf("- %s %s", check, t.Text)
-	if t.Priority {
+	if t.Has(model.SigPriority) {
 		line += " !"
 	}
 	if len(t.Tags) > 0 {
 		line += "  " + renderTags(t.Tags)
 	}
-	if t.MigrationCount() > 0 {
-		line += fmt.Sprintf("  *(migrated %dx)*", t.MigrationCount())
+	if t.From != "" {
+		line += "  *(migrated here)*"
 	}
 	return line + "\n"
 }
@@ -280,7 +188,7 @@ func renderTags(tags []string) string {
 // ExportWeeklyRollups generates Weekly/YYYY-WNN.md for each ISO week
 // that has daily entries. Aggregates task stats.
 func (e *Exporter) ExportWeeklyRollups() error {
-	dl, err := e.Store.LoadDaily()
+	dl, err := e.daily()
 	if err != nil {
 		return err
 	}
@@ -327,7 +235,7 @@ func renderWeeklyMarkdown(year, week int, entries []model.Entry) string {
 			completed++
 		case model.StatusCancelled:
 			cancelled++
-		case model.StatusMigratedToFuture:
+		case model.StatusMigrated, model.StatusScheduled:
 			migrated++
 		default:
 			open++
@@ -335,8 +243,8 @@ func renderWeeklyMarkdown(year, week int, entries []model.Entry) string {
 	}
 
 	b.WriteString("## Summary\n\n")
-	b.WriteString(fmt.Sprintf("| Total | Completed | Open | Cancelled | Migrated |\n"))
-	b.WriteString(fmt.Sprintf("| --- | --- | --- | --- | --- |\n"))
+	b.WriteString("| Total | Completed | Open | Cancelled | Migrated |\n")
+	b.WriteString("| --- | --- | --- | --- | --- |\n")
 	b.WriteString(fmt.Sprintf("| %d | %d | %d | %d | %d |\n\n", total, completed, open, cancelled, migrated))
 
 	// Group by date.
@@ -382,7 +290,7 @@ func (e *Exporter) ExportMonthlyLogs() error {
 	if err != nil {
 		return err
 	}
-	dl, err := e.Store.LoadDaily()
+	dl, err := e.daily()
 	if err != nil {
 		return err
 	}
@@ -484,7 +392,7 @@ func (e *Exporter) ExportYearly() error {
 	if err != nil {
 		return err
 	}
-	dl, err := e.Store.LoadDaily()
+	dl, err := e.daily()
 	if err != nil {
 		return err
 	}
@@ -554,66 +462,41 @@ func (e *Exporter) ExportYearly() error {
 
 // ─── Future Log ─────────────────────────────────────────────────────────────
 
+// daily returns every day entry, in day then logging order.
+func (e *Exporter) daily() (*struct{ Entries []model.Entry }, error) {
+	es, err := e.Store.List(store.Filter{})
+	if err != nil {
+		return nil, err
+	}
+	return &struct{ Entries []model.Entry }{es}, nil
+}
+
 // ExportFutureLog writes Future Log.md
 func (e *Exporter) ExportFutureLog() error {
-	fl, err := e.Store.LoadFuture()
+	items, err := e.Store.List(store.Filter{Scope: model.ScopeFuture})
 	if err != nil {
 		return err
 	}
-
 	var b strings.Builder
 	b.WriteString("# Future Log\n\n")
-
-	// Group by target month.
-	byMonth := make(map[string][]model.FutureEntry)
-	var undated []model.FutureEntry
-	for _, item := range fl.Items {
-		if item.TargetMonth != "" {
-			byMonth[item.TargetMonth] = append(byMonth[item.TargetMonth], item)
-		} else {
-			undated = append(undated, item)
-		}
-	}
-
-	// Sorted months.
-	monthKeys := make([]string, 0, len(byMonth))
-	for m := range byMonth {
-		monthKeys = append(monthKeys, m)
-	}
-	sort.Strings(monthKeys)
-
-	for _, month := range monthKeys {
-		items := byMonth[month]
-		t, err := time.Parse("2006-01", month)
-		if err == nil {
-			b.WriteString(fmt.Sprintf("## %s\n\n", t.Format("January 2006")))
-		} else {
-			b.WriteString(fmt.Sprintf("## %s\n\n", month))
-		}
-		for _, item := range items {
-			status := ""
-			if item.Status == model.StatusCompleted {
-				status = " ✅"
-			} else if item.Status == model.StatusCancelled {
-				status = " ~~cancelled~~"
+	month := "-"
+	for _, item := range items {
+		if item.Month != month {
+			if month != "-" {
+				b.WriteString("\n")
 			}
-			cat := ""
-			if item.Category != "" {
-				cat = fmt.Sprintf(" `%s`", item.Category)
+			month = item.Month
+			if t, err := time.Parse("2006-01", month); err == nil {
+				b.WriteString(fmt.Sprintf("## %s\n\n", t.Format("January 2006")))
+			} else {
+				b.WriteString("## Someday\n\n")
 			}
-			b.WriteString(fmt.Sprintf("- %s%s%s\n", item.Text, cat, status))
 		}
+		b.WriteString(renderTaskLine(item))
+	}
+	if len(items) > 0 {
 		b.WriteString("\n")
 	}
-
-	if len(undated) > 0 {
-		b.WriteString("## Someday\n\n")
-		for _, item := range undated {
-			b.WriteString(fmt.Sprintf("- %s\n", item.Text))
-		}
-		b.WriteString("\n")
-	}
-
 	return e.writeFile("Future Log.md", b.String())
 }
 
@@ -621,72 +504,194 @@ func (e *Exporter) ExportFutureLog() error {
 
 // ExportCollections writes Collections/<name>.md for each collection.
 func (e *Exporter) ExportCollections() error {
-	idx, err := e.Store.LoadCollectionsIndex()
+	idx, err := e.Store.Collections()
 	if err != nil {
 		return err
 	}
-
 	for _, meta := range idx.Collections {
-		coll, err := e.Store.LoadCollection(meta.File)
-		if err != nil {
-			return fmt.Errorf("loading collection %q: %w", meta.Name, err)
+		meta := meta
+		var b strings.Builder
+		b.WriteString(fmt.Sprintf("# %s\n\n", meta.Name))
+		if meta.Description != "" {
+			b.WriteString(fmt.Sprintf("*%s*\n\n", meta.Description))
 		}
-
-		md := renderCollectionMarkdown(meta, coll)
-		path := fmt.Sprintf("Collections/%s.md", meta.Name)
-		if err := e.writeFile(path, md); err != nil {
+		switch meta.Kind {
+		case model.KindTracker:
+			days, err := e.Store.TrackerDays(meta.Slug)
+			if err != nil {
+				return err
+			}
+			list := make([]string, 0, len(days))
+			for d := range days {
+				list = append(list, d)
+			}
+			sort.Strings(list)
+			for _, d := range list {
+				b.WriteString("- [x] " + d + "\n")
+			}
+		default:
+			page, err := e.Store.CollectionPage(&meta)
+			if err != nil {
+				return fmt.Errorf("loading collection %q: %w", meta.Name, err)
+			}
+			for _, entry := range page.Entries {
+				b.WriteString(renderTaskLine(entry))
+			}
+			b.WriteString(renderRecords(page.Records))
+			if len(page.Entries) == 0 && len(page.Records) == 0 {
+				b.WriteString("*No entries yet.*\n")
+			}
+		}
+		if err := e.writeFile(fmt.Sprintf("Collections/%s.md", meta.Name), b.String()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func renderCollectionMarkdown(meta model.CollectionMeta, coll *model.Collection) string {
+// renderRecords renders freeform records as a Markdown table.
+func renderRecords(records []map[string]any) string {
+	if len(records) == 0 {
+		return ""
+	}
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# %s\n\n", meta.Name))
-	if meta.Description != "" {
-		b.WriteString(fmt.Sprintf("*%s*\n\n", meta.Description))
-	}
-
-	if len(coll.Entries) == 0 {
-		b.WriteString("*No entries yet.*\n")
-		return b.String()
-	}
-
-	// Auto-detect headers.
 	headerSet := make(map[string]bool)
 	var headers []string
-	for _, entry := range coll.Entries {
+	for _, entry := range records {
 		for k := range entry {
-			if !headerSet[k] {
+			if k != store.RecordIDKey && !headerSet[k] {
 				headerSet[k] = true
 				headers = append(headers, k)
 			}
 		}
 	}
 	sort.Strings(headers)
-
-	// Markdown table.
 	b.WriteString("| " + strings.Join(headers, " | ") + " |\n")
 	seps := make([]string, len(headers))
 	for i := range seps {
 		seps[i] = "---"
 	}
 	b.WriteString("| " + strings.Join(seps, " | ") + " |\n")
-
-	for _, entry := range coll.Entries {
+	for _, entry := range records {
 		row := make([]string, len(headers))
 		for i, h := range headers {
-			v, ok := entry[h]
-			if !ok {
-				row[i] = ""
-			} else {
+			if v, ok := entry[h]; ok {
 				row[i] = fmt.Sprintf("%v", v)
 			}
 		}
 		b.WriteString("| " + strings.Join(row, " | ") + " |\n")
 	}
 	b.WriteString("\n")
-
 	return b.String()
+}
+
+// ─── Shortcut Symlinks ──────────────────────────────────────────────────────
+
+// shortcut describes one root-level symlink that always points at the
+// current view file.
+type shortcut struct {
+	name string // link path inside the vault root, e.g. "TODAY.md"
+	dest string // relative target, e.g. "Daily/2026-12-15.md"
+}
+
+// currentShortcuts computes the three shortcut links for the store's
+// current date, ISO week and month in the journal's timezone.
+func (e *Exporter) currentShortcuts() []shortcut {
+	now := e.Store.Clock()
+	y, w := now.ISOWeek()
+	return []shortcut{
+		{name: "TODAY.md", dest: filepath.Join("Daily", now.Format("2006-01-02")+".md")},
+		{name: "WEEK.md", dest: filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w))},
+		{name: "MONTH.md", dest: filepath.Join("Monthly", now.Format("2006-01")+".md")},
+	}
+}
+
+// refreshShortcuts maintains TODAY.md / WEEK.md / MONTH.md in the vault
+// root so they always resolve to the current day/week/month view files.
+//
+// Rules per shortcut:
+//   - already a symlink to the correct target: no-op (no watcher churn)
+//   - regular file or directory at the link path: skip — never clobber
+//     real files, not an error
+//   - target file missing: WEEK.md and MONTH.md are skipped (no dangling
+//     links, existing links left untouched); TODAY.md falls back to the
+//     newest day file that exists, and a journal with no day files at all
+//     gets no TODAY.md — the link should never dangle
+//   - otherwise (stale symlink or missing link): (re)create with a
+//     relative target so the vault stays movable, atomically
+func (e *Exporter) refreshShortcuts() error {
+	for _, sc := range e.currentShortcuts() {
+		want := sc.dest
+		if _, err := os.Stat(filepath.Join(e.OutDir, want)); err != nil {
+			if sc.name != "TODAY.md" {
+				continue // target missing: skip, never dangle
+			}
+			days, err := e.dayFiles()
+			if err != nil {
+				return err
+			}
+			if len(days) == 0 {
+				continue // nothing to point at
+			}
+			want = "Daily/" + days[len(days)-1]
+		}
+		if err := e.setShortcut(sc.name, want); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setShortcut makes <vault>/<name> a symlink to want, atomically and only
+// when the current link differs. A regular file or directory at the path
+// is left alone.
+func (e *Exporter) setShortcut(name, want string) error {
+	link := filepath.Join(e.OutDir, name)
+	if fi, err := os.Lstat(link); err == nil {
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return nil // regular file or dir: never clobber real files
+		}
+		if cur, err := os.Readlink(link); err == nil && cur == want {
+			return nil // already correct: leave the inode untouched
+		}
+	}
+	tmp := link + ".tmp"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(want, tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, link); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if e.Verbose {
+		fmt.Printf("  → %s -> %s\n", name, want)
+	}
+	return nil
+}
+
+// dayFiles lists exported day file names sorted oldest to newest — plain
+// YYYY-MM-DD stems sort chronologically.
+func (e *Exporter) dayFiles() ([]string, error) {
+	ents, err := os.ReadDir(filepath.Join(e.OutDir, "Daily"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var days []string
+	for _, ent := range ents {
+		name := ent.Name()
+		if ent.IsDir() || !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		stem := strings.TrimSuffix(name, ".md")
+		if _, err := time.Parse("2006-01-02", stem); err != nil {
+			continue // not a day file; leave it out of the fallback pool
+		}
+		days = append(days, name)
+	}
+	sort.Strings(days)
+	return days, nil
 }
