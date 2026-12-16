@@ -26,7 +26,8 @@ func New(s *store.Store, outDir string) *Exporter {
 }
 
 // ExportAll generates all markdown views: daily, weekly, monthly, yearly,
-// future log, and collections.
+// future log, and collections, then repoints the TODAY.md shortcut at the
+// vault root so it always opens the current day's page.
 func (e *Exporter) ExportAll() error {
 	if err := e.ExportDailyLogs(); err != nil {
 		return fmt.Errorf("daily export: %w", err)
@@ -45,6 +46,9 @@ func (e *Exporter) ExportAll() error {
 	}
 	if err := e.ExportCollections(); err != nil {
 		return fmt.Errorf("collections export: %w", err)
+	}
+	if err := e.RefreshTodayLink(); err != nil {
+		return fmt.Errorf("TODAY.md link: %w", err)
 	}
 	return nil
 }

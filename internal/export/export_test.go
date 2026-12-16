@@ -103,3 +103,153 @@ func TestExportAll(t *testing.T) {
 		t.Errorf("records page:\n%s", got)
 	}
 }
+
+// ─── TODAY.md link ──────────────────────────────────────────────────────────
+
+// exportSetup builds a journal with entries on the given dates ("" = today
+// per the store's clock) and returns the store plus a fresh export dir.
+func exportSetup(t *testing.T, now string, dates ...string) (*store.Store, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "journal")
+	if _, err := store.Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	s := store.New(dir)
+	n, err := time.Parse("2006-01-02", now)
+	if err != nil {
+		t.Fatalf("bad now %q: %v", now, err)
+	}
+	s.Now = func() time.Time { return n.Add(10 * time.Hour) } // 10:00 local
+	cfg, _ := s.LoadConfig()
+	cfg.Timezone = "UTC"
+	if err := s.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dates {
+		spec := store.AddSpec{Text: "Entry from " + d}
+		if d != "" {
+			spec.Date = d
+		}
+		if _, err := s.Add(spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s, filepath.Join(t.TempDir(), "vault")
+}
+
+func linkTarget(t *testing.T, vault, name string) string {
+	t.Helper()
+	got, err := os.Readlink(filepath.Join(vault, name))
+	if err != nil {
+		t.Fatalf("%s is not a symlink: %v", name, err)
+	}
+	return got
+}
+
+// A fresh export leaves TODAY.md pointing at the current day's file,
+// relatively, and the link resolves to readable content.
+func TestTodayLinkFresh(t *testing.T) {
+	s, vault := exportSetup(t, "2026-12-15", "2026-12-15", "2026-12-13")
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
+		t.Errorf("TODAY.md → %q, want Daily/2026-12-15.md", got)
+	}
+	data, err := os.ReadFile(filepath.Join(vault, "TODAY.md"))
+	if err != nil {
+		t.Fatalf("TODAY.md does not resolve: %v", err)
+	}
+	if !strings.Contains(string(data), "Entry from 2026-12-15") {
+		t.Errorf("TODAY.md resolves to the wrong page:\n%s", data)
+	}
+}
+
+// A stale link left over from yesterday is corrected.
+func TestTodayLinkStale(t *testing.T) {
+	s, vault := exportSetup(t, "2026-12-15", "2026-12-15")
+	if err := os.MkdirAll(filepath.Join(vault, "Daily"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(vault, "TODAY.md")
+	if err := os.Symlink("Daily/2026-12-10.md", stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
+		t.Errorf("stale TODAY.md → %q, want Daily/2026-12-15.md", got)
+	}
+}
+
+// An already-correct link is left alone: a second export must not replace
+// the file (a new inode would churn Obsidian's file watcher for nothing).
+func TestTodayLinkUntouched(t *testing.T) {
+	s, vault := exportSetup(t, "2026-12-15", "2026-12-15")
+	ex := New(s, vault)
+	if err := ex.ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.Lstat(filepath.Join(vault, "TODAY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ex.ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.Lstat(filepath.Join(vault, "TODAY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(first, second) {
+		t.Error("second export replaced an already-correct TODAY.md")
+	}
+	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
+		t.Errorf("TODAY.md → %q, want Daily/2026-12-15.md", got)
+	}
+}
+
+// With nothing logged today, the link falls back to the newest day file
+// that exists: TODAY.md should never dangle.
+func TestTodayLinkFallsBackToNewest(t *testing.T) {
+	s, vault := exportSetup(t, "2026-12-15", "2026-12-10", "2026-12-12")
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-12.md" {
+		t.Errorf("TODAY.md → %q, want fallback Daily/2026-12-12.md", got)
+	}
+}
+
+// A plain file squatting at TODAY.md (not a symlink) is replaced.
+func TestTodayLinkReplacesRegularFile(t *testing.T) {
+	s, vault := exportSetup(t, "2026-12-15", "2026-12-15")
+	if err := os.MkdirAll(vault, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vault, "TODAY.md"), []byte("handmade"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
+		t.Errorf("TODAY.md → %q, want Daily/2026-12-15.md", got)
+	}
+}
+
+// A journal with no day entries exports fine and writes no TODAY.md —
+// there is nothing to point at, and a dangling link helps nobody.
+func TestTodayLinkSkipsWithNoDays(t *testing.T) {
+	s, vault := exportSetup(t, "2026-12-15")
+	if _, err := s.SetMonth("2026-12", "Ship the journal", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(vault, "TODAY.md")); !os.IsNotExist(err) {
+		t.Errorf("TODAY.md written with no day files: %v", err)
+	}
+}
