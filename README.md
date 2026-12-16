@@ -243,4 +243,9 @@ The `skill/` directory contains a SKILL.md that maps natural language intents to
 
 ## License
 
-MIT
+bujo is source-available under the
+[PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and
+share it for any noncommercial purpose. Commercial use is not licensed.
+It is not an OSI open-source licence.
+
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
