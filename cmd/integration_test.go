@@ -1,6 +1,5 @@
-// Package cmd contains integration tests that exercise the bujo CLI binary
-// end-to-end. Each test builds the binary, runs it against a temp data dir,
-// and validates stdout, stderr, and exit codes.
+// Integration tests: build the bujo binary once and run it against a
+// journal in a temp directory, checking output and exit codes.
 package cmd
 
 import (
@@ -10,692 +9,447 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/jefflaplante/bujo/internal/conduit"
 )
 
-// testBinary builds the bujo binary once per test run into a temp dir.
 var testBinary string
 
 func TestMain(m *testing.M) {
-	// Build the binary.
 	tmp, err := os.MkdirTemp("", "bujo-integration-*")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to create temp dir: %v\n", err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(tmp)
-
 	testBinary = filepath.Join(tmp, "bujo")
 	build := exec.Command("go", "build", "-o", testBinary, ".")
-	build.Dir = filepath.Join(getBujoRoot())
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	out, err := build.CombinedOutput()
-	if err != nil {
+	build.Dir = ".."
+	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to build bujo: %v\n%s\n", err, out)
 		os.Exit(1)
 	}
-
-	os.Exit(m.Run())
+	code := m.Run()
+	os.RemoveAll(tmp)
+	os.Exit(code)
 }
 
-func getBujoRoot() string {
-	// Walk up from cmd/ to find project root.
-	dir, _ := os.Getwd()
-	if filepath.Base(dir) == "cmd" {
-		return filepath.Dir(dir)
-	}
-	return dir
-}
-
-// runBujo executes the bujo binary with the given args and BUJO_DIR set.
-// Returns stdout, stderr, and the exit code.
-func runBujo(t *testing.T, bujoDir string, args ...string) (string, string, int) {
+// run executes bujo with BUJO_DIR set and returns stdout, stderr and the
+// exit code.
+func run(t *testing.T, dir, stdin string, args ...string) (string, string, int) {
 	t.Helper()
 	cmd := exec.Command(testBinary, args...)
-	cmd.Env = append(os.Environ(),
-		"BUJO_DIR="+bujoDir,
-		"GIT_AUTHOR_NAME=test",
-		"GIT_AUTHOR_EMAIL=test@test",
-		"GIT_COMMITTER_NAME=test",
-		"GIT_COMMITTER_EMAIL=test@test",
-	)
+	cmd.Env = append(os.Environ(), "BUJO_DIR="+dir)
+	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
-	exitCode := 0
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else {
-			t.Fatalf("failed to run bujo: %v", err)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	code := 0
+	if err := cmd.Run(); err != nil {
+		exit, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("running bujo: %v", err)
 		}
+		code = exit.ExitCode()
 	}
-	return stdout.String(), stderr.String(), exitCode
+	return stdout.String(), stderr.String(), code
 }
 
-// initBujoDir creates and initializes a bujo data dir for testing.
-func initBujoDir(t *testing.T) string {
+// ok runs a command that must succeed and returns its stdout.
+func ok(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	dir := t.TempDir()
-	stdout, stderr, code := runBujo(t, dir, "init")
+	out, errOut, code := run(t, dir, "", args...)
 	if code != 0 {
-		t.Fatalf("bujo init failed (code %d):\nstdout: %s\nstderr: %s", code, stdout, stderr)
+		t.Fatalf("bujo %s: exit %d\n%s%s", strings.Join(args, " "), code, out, errOut)
 	}
+	return out
+}
+
+// fails runs a command that must fail and returns its stderr.
+func fails(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, errOut, code := run(t, dir, "", args...)
+	if code == 0 {
+		t.Fatalf("bujo %s succeeded:\n%s", strings.Join(args, " "), out)
+	}
+	return errOut
+}
+
+func journal(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "journal")
+	ok(t, dir, "init")
 	return dir
 }
 
-// ── Init ──
+// data runs a command with --json and decodes what it prints.
+func data[T any](t *testing.T, dir string, args ...string) T {
+	t.Helper()
+	var v T
+	out := ok(t, dir, append(args, "--json")...)
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Fatalf("bujo %s --json: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return v
+}
 
-func TestIntegration_Init(t *testing.T) {
-	dir := t.TempDir()
-	stdout, _, code := runBujo(t, dir, "init")
-	if code != 0 {
-		t.Fatalf("init exit code = %d, want 0", code)
-	}
-	if !strings.Contains(stdout, "Initialized bujo") {
-		t.Errorf("init output missing confirmation: %s", stdout)
-	}
-	// Verify seed files exist.
-	for _, f := range []string{"daily.json", "monthly.json", "future.json", "config.json", "collections.json"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			t.Errorf("missing seed file %s: %v", f, err)
+type entry struct {
+	ID, Thread, From, Scope, Date, Month, Type, Text, Time, Status string
+	Signifiers, Tags                                               []string
+}
+
+type moved struct{ Original, Entry entry }
+
+func has(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(out, w) {
+			t.Errorf("output lacks %q:\n%s", w, out)
 		}
 	}
 }
 
-func TestIntegration_InitAlreadyInitialized(t *testing.T) {
-	dir := initBujoDir(t)
-	_, stderr, code := runBujo(t, dir, "init")
-	if code == 0 {
-		t.Error("expected non-zero exit code for double init")
+func TestInit(t *testing.T) {
+	dir := journal(t)
+	for _, rel := range []string{"config.json", "future.json", "monthly.json", "collections.json", "trackers.json", "reviews.json", ".git"} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			t.Errorf("%s: %v", rel, err)
+		}
 	}
-	if !strings.Contains(stderr, "already initialized") {
-		t.Errorf("expected 'already initialized' error, got: %s", stderr)
+	has(t, fails(t, dir, "init"), "already initialized")
+	has(t, fails(t, filepath.Join(t.TempDir(), "none"), "list"), "bujo init")
+	has(t, ok(t, dir, "version"), "bujo")
+}
+
+// Every tool is a command. This walks a day in the journal through all of
+// them.
+func TestEveryCommand(t *testing.T) {
+	dir := journal(t)
+	ok(t, dir, "config", "set", "--timezone", "UTC")
+
+	// log and add
+	cert := data[entry](t, dir, "log", "* . Renew the Acme certificate #ops")
+	if cert.Type != "task" || cert.Status != "open" || len(cert.Signifiers) != 1 || cert.Tags[0] != "ops" {
+		t.Fatalf("log: %+v", cert)
+	}
+	standup := data[entry](t, dir, "log", "o Standup @09:30")
+	if standup.Type != "event" || standup.Time != "09:30" {
+		t.Fatalf("log event: %+v", standup)
+	}
+	note := data[entry](t, dir, "log", "--text", "- Paint is in the shed", "--parent", cert.ID)
+	plan := data[entry](t, dir, "add", "--type", "task", "--text", "Draft the capacity plan", "--priority", "--tags", "work,q1")
+	if !(len(plan.Signifiers) == 1 && len(plan.Tags) == 2) {
+		t.Fatalf("add: %+v", plan)
+	}
+	paper := data[entry](t, dir, "log", "Order printer paper", "--date", "yesterday")
+	has(t, fails(t, dir, "log", " "), "text is required")
+	has(t, fails(t, dir, "add", "--text", "x", "--type", "chore"), "type must be")
+
+	// list and search
+	out := ok(t, dir, "list")
+	has(t, out, "[ ] * Renew the Acme certificate #ops", "○ 09:30 Standup", "  - — Paint is in the shed", cert.ID)
+	if strings.Index(out, "Renew") > strings.Index(out, "Standup") {
+		t.Errorf("the day is not in logged order:\n%s", out)
+	}
+	if got := data[[]entry](t, dir, "list", "--type", "task", "--status", "open"); len(got) != 2 {
+		t.Errorf("open tasks today: %d, want 2", len(got))
+	}
+	has(t, ok(t, dir, "list", "--date", "week"), "Order printer paper")
+	has(t, ok(t, dir, "search", "capacity"), "Draft the capacity plan")
+	has(t, ok(t, dir, "search", "nothing like this"), "Nothing found")
+
+	// complete, reopen, cancel
+	has(t, ok(t, dir, "complete", plan.ID), "[x]")
+	has(t, fails(t, dir, "complete", plan.ID), "not open")
+	has(t, ok(t, dir, "reopen", plan.ID), "[ ]")
+	has(t, ok(t, dir, "cancel", standup.ID), "[-]")
+	has(t, fails(t, dir, "complete", "zzzzzzzz"), "no entry found")
+
+	// edit and signify
+	if e := data[entry](t, dir, "edit", note.ID, "--type", "task", "--text", "Find the paint in the shed"); e.Type != "task" || e.Status != "open" {
+		t.Errorf("edit: %+v", e)
+	}
+	if e := data[entry](t, dir, "signify", plan.ID, "--signifier", "explore"); len(e.Signifiers) != 2 {
+		t.Errorf("signify: %+v", e)
+	}
+
+	// migrate, schedule, pull
+	m := data[moved](t, dir, "migrate", paper.ID, "--to", "today")
+	if m.Original.Status != "migrated" || m.Entry.From != paper.ID || m.Entry.Status != "open" {
+		t.Fatalf("migrate: %+v", m)
+	}
+	has(t, ok(t, dir, "list"), "Order printer paper (migrated 1×)")
+	m = data[moved](t, dir, "migrate", m.Entry.ID) // default: tomorrow
+	m = data[moved](t, dir, "migrate", m.Entry.ID, "--to", "month")
+	if m.Entry.Scope != "month" {
+		t.Fatalf("migrate to the month: %+v", m.Entry)
+	}
+	has(t, fails(t, dir, "migrate", m.Entry.ID, "--to", "today"), "migrated 3 times", "rewrite")
+	m = data[moved](t, dir, "migrate", m.Entry.ID, "--to", "today", "--rewrite", "Order a box of A4 paper")
+	if m.Entry.Text != "Order a box of A4 paper" {
+		t.Fatalf("rewrite: %+v", m.Entry)
+	}
+	s := data[moved](t, dir, "schedule", plan.ID, "--month", "next")
+	if s.Original.Status != "scheduled" || s.Entry.Scope != "future" || s.Entry.Month == "" {
+		t.Fatalf("schedule: %+v", s)
+	}
+	pulled := data[moved](t, dir, "pull", s.Entry.ID)
+	if pulled.Entry.Scope != "month" {
+		t.Fatalf("pull: %+v", pulled.Entry)
+	}
+	if p := data[moved](t, dir, "pull", pulled.Entry.ID, "--to", "today"); p.Entry.Scope != "day" {
+		t.Fatalf("pull onto today: %+v", p.Entry)
+	}
+
+	// future
+	trip := data[entry](t, dir, "future", "add", "Trip to the coast", "--month", "2027-01")
+	ok(t, dir, "future", "add", "Learn to sharpen knives")
+	has(t, ok(t, dir, "future", "list"), "Trip to the coast", "future 2027-01", "someday")
+	ok(t, dir, "future", "complete", trip.ID)
+	if got := data[[]entry](t, dir, "future", "list"); len(got) != 1 {
+		t.Errorf("open future items: %d, want 1", len(got))
+	}
+
+	// monthly
+	ok(t, dir, "monthly", "set", "--theme", "Ship the journal", "--goals", "Finish the bujo tool,Read two books")
+	has(t, ok(t, dir, "monthly", "show"), "Ship the journal", "Read two books", "Task page")
+	has(t, fails(t, dir, "monthly", "set"), "at least one")
+
+	// collections and trackers
+	ok(t, dir, "collection", "create", "Home projects", "--description", "Around the house")
+	ok(t, dir, "log", "Seal the deck", "--collection", "Home projects")
+	has(t, ok(t, dir, "collection", "show"), "Home projects", "Birthdays")
+	has(t, ok(t, dir, "collection", "show", "Home projects"), "Seal the deck")
+	ok(t, dir, "collection", "add", "Birthdays", "--entry", `{"name":"Rex","date":"January 1"}`)
+	has(t, ok(t, dir, "collection", "show", "Birthdays"), "Rex")
+	ok(t, dir, "collection", "create", "Walk Rex", "--kind", "tracker")
+	has(t, ok(t, dir, "track", "Walk Rex"), "filled")
+	has(t, ok(t, dir, "track", "Walk Rex"), "cleared")
+	has(t, ok(t, dir, "track", "Walk Rex", "--on"), "filled")
+	has(t, ok(t, dir, "collection", "show", "Walk Rex"), "1 days marked")
+
+	// review
+	has(t, ok(t, dir, "review", "status"), "decided")
+	has(t, fails(t, dir, "review", "close"), "still need a mark")
+	has(t, ok(t, dir, "review", "close", "--kind", "morning"), "The day is set")
+	has(t, ok(t, dir, "review", "close", "--force", "--reflection", "A long day."), "Closed", "undecided")
+	has(t, ok(t, dir, "list", "--tag", "reflection"), "A long day.")
+	has(t, ok(t, dir, "review", "status", "--kind", "month"), "decided")
+
+	// stats, history, stale
+	has(t, ok(t, dir, "stats"), "in numbers", "migrate", "cli")
+	has(t, ok(t, dir, "history", m.Entry.ID), "migrated 4×", "Order printer paper", "Order a box of A4 paper", "open → migrated")
+	has(t, ok(t, dir, "stale", "--days", "0", "--migrations", "3"), "Order a box of A4 paper")
+	has(t, ok(t, dir, "stale"), "Stale tasks")
+
+	// export and upgrade
+	target := filepath.Join(t.TempDir(), "vault")
+	ok(t, dir, "export", "--target", target)
+	for _, rel := range []string{"Future Log.md", "Collections/Home projects.md", "Collections/Walk Rex.md"} {
+		if _, err := os.Stat(filepath.Join(target, rel)); err != nil {
+			t.Errorf("export: %v", err)
+		}
+	}
+	if days, _ := filepath.Glob(filepath.Join(target, "Daily", "*.md")); len(days) == 0 {
+		t.Error("export wrote no daily files")
+	}
+	has(t, ok(t, dir, "upgrade"), "already in the current layout")
+
+	has(t, ok(t, dir, "config", "show"), "rewrite_after | 3", "evening_from | 17:00")
+	ok(t, dir, "config", "set", "--rewrite-after", "0", "--evening-from", "18:30")
+	has(t, ok(t, dir, "config", "show"), "rewrite_after | 0", "evening_from | 18:30")
+
+	// Every command left the journal committed.
+	status := exec.Command("git", "status", "--porcelain")
+	status.Dir = dir
+	if out, _ := status.Output(); len(out) != 0 {
+		t.Errorf("the journal has uncommitted changes:\n%s", out)
 	}
 }
 
-// ── Version ──
-
-func TestIntegration_Version(t *testing.T) {
-	dir := initBujoDir(t)
-	stdout, _, code := runBujo(t, dir, "version")
-	if code != 0 {
-		t.Fatalf("version exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "bujo") {
-		t.Errorf("version output missing 'bujo': %s", stdout)
-	}
-}
-
-func TestIntegration_VersionJSON(t *testing.T) {
-	dir := initBujoDir(t)
-	stdout, _, code := runBujo(t, dir, "version", "--json")
-	if code != 0 {
-		t.Fatalf("version --json exit code = %d", code)
-	}
-	var v map[string]string
-	if err := json.Unmarshal([]byte(stdout), &v); err != nil {
-		t.Fatalf("version --json not valid JSON: %v\nOutput: %s", err, stdout)
-	}
-	if _, ok := v["version"]; !ok {
-		t.Error("version JSON missing 'version' key")
+// Every tool has a command and the command list has no strays.
+func TestEveryToolIsACommand(t *testing.T) {
+	for _, d := range conduit.Tools() {
+		args := []string{d.Name}
+		if g, rest, found := strings.Cut(d.Name, "_"); found && toolGroups[g] != "" {
+			args = []string{g, rest}
+		}
+		out, errOut, code := run(t, t.TempDir(), "", append(args, "--help")...)
+		if code != 0 || !strings.Contains(out, "Usage:") {
+			t.Errorf("bujo %s --help: exit %d\n%s%s", strings.Join(args, " "), code, out, errOut)
+		}
 	}
 }
 
-// ── Add + List Workflow ──
-
-func TestIntegration_AddAndList(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Add a task.
-	stdout, _, code := runBujo(t, dir, "add", "--type", "task", "--text", "Fix the sprinkler", "--priority", "--tags", "home,urgent")
-	if code != 0 {
-		t.Fatalf("add task exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Fix the sprinkler") {
-		t.Errorf("add output missing text: %s", stdout)
-	}
-	if !strings.Contains(stdout, "!") {
-		t.Errorf("add output missing priority marker: %s", stdout)
-	}
-
-	// Add an event with time.
-	stdout, _, code = runBujo(t, dir, "add", "--type", "event", "--text", "Dentist", "--time", "14:00")
-	if code != 0 {
-		t.Fatalf("add event exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Dentist") {
-		t.Errorf("add event output missing text: %s", stdout)
-	}
-
-	// Add a note.
-	_, _, code = runBujo(t, dir, "add", "--type", "note", "--text", "Remember contractor")
-	if code != 0 {
-		t.Fatalf("add note exit code = %d", code)
-	}
-
-	// List today.
-	stdout, _, code = runBujo(t, dir, "list")
-	if code != 0 {
-		t.Fatalf("list exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Fix the sprinkler") {
-		t.Errorf("list missing task: %s", stdout)
-	}
-	if !strings.Contains(stdout, "Dentist") {
-		t.Errorf("list missing event: %s", stdout)
-	}
-	if !strings.Contains(stdout, "Remember contractor") {
-		t.Errorf("list missing note: %s", stdout)
-	}
+func TestUnknownFlagsAndArguments(t *testing.T) {
+	dir := journal(t)
+	has(t, fails(t, dir, "list", "stray"), "takes no plain arguments")
+	has(t, fails(t, dir, "log", "x", "--text", "y"), "give text once")
+	has(t, fails(t, dir, "complete", "--nope"), "unknown flag")
+	has(t, fails(t, dir, "collection", "add", "Birthdays", "--entry", "not json"), "JSON object")
 }
 
-func TestIntegration_AddJSON(t *testing.T) {
-	dir := initBujoDir(t)
+func TestOldJournalMustBeUpgraded(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "journal")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"config.json":      `{"timezone":"UTC","stale_threshold_days":5,"nag_threshold_migrations":3}`,
+		"daily.json":       `{"entries":[{"id":"aaaa0001","date":"2026-12-08","type":"task","text":"Replace the hallway bulb","status":"open","priority":true,"created":"2026-12-01T09:00:00Z","migrations":[{"from":"2026-12-01","to":"2026-12-08","at":"2026-12-02T08:00:00Z"}],"tags":[]}]}`,
+		"future.json":      `{"items":[]}`,
+		"monthly.json":     `{"months":[]}`,
+		"collections.json": `{"collections":[]}`,
+	}
+	for rel, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "old"}} {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	for _, args := range [][]string{{"list"}, {"log", "x"}, {"complete", "aaaa0001"}, {"stale"}} {
+		has(t, fails(t, dir, args...), "bujo upgrade")
+	}
+	// Over the plugin protocol the manifest still loads, tools say what to do.
+	if _, errOut, code := run(t, dir, "", "conduit", "manifest"); code != 0 {
+		t.Fatalf("manifest on an old journal: exit %d\n%s", code, errOut)
+	}
+	out, _, _ := run(t, dir, `{"protocol":1,"args":{}}`, "conduit", "call", "list")
+	has(t, out, `"ok":false`, "bujo upgrade")
 
-	stdout, _, code := runBujo(t, dir, "add", "--type", "task", "--text", "JSON test", "--json")
-	if code != 0 {
-		t.Fatalf("add --json exit code = %d", code)
-	}
-
-	var entry map[string]interface{}
-	if err := json.Unmarshal([]byte(stdout), &entry); err != nil {
-		t.Fatalf("add --json not valid JSON: %v\nOutput: %s", err, stdout)
-	}
-	if entry["text"] != "JSON test" {
-		t.Errorf("JSON text = %v, want 'JSON test'", entry["text"])
-	}
-	if entry["type"] != "task" {
-		t.Errorf("JSON type = %v, want 'task'", entry["type"])
-	}
-	if entry["status"] != "open" {
-		t.Errorf("JSON status = %v, want 'open'", entry["status"])
-	}
+	has(t, ok(t, dir, "upgrade"), "Upgraded: 1 entries in 1 months (1 migrated copies written out)")
+	has(t, ok(t, dir, "list", "--date", "2026-12-08"), "[ ] * Replace the hallway bulb (migrated 1×) `aaaa0001`")
+	has(t, ok(t, dir, "list", "--date", "2026-12-01"), "[>] * Replace the hallway bulb")
+	has(t, ok(t, dir, "upgrade"), "already")
 }
 
-func TestIntegration_AddMissingFlags(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Missing --type.
-	_, stderr, code := runBujo(t, dir, "add", "--text", "no type")
-	if code == 0 {
-		t.Error("expected error for missing --type")
-	}
-	if !strings.Contains(stderr, "type") {
-		t.Errorf("error should mention 'type': %s", stderr)
-	}
-
-	// Missing --text.
-	_, stderr, code = runBujo(t, dir, "add", "--type", "task")
-	if code == 0 {
-		t.Error("expected error for missing --text")
-	}
-	if !strings.Contains(stderr, "text") {
-		t.Errorf("error should mention 'text': %s", stderr)
-	}
-}
-
-// ── Complete + Cancel ──
-
-func TestIntegration_CompleteAndCancel(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Add two tasks.
-	out1, _, _ := runBujo(t, dir, "add", "--type", "task", "--text", "Complete me", "--json")
-	out2, _, _ := runBujo(t, dir, "add", "--type", "task", "--text", "Cancel me", "--json")
-
-	var e1, e2 map[string]interface{}
-	json.Unmarshal([]byte(out1), &e1)
-	json.Unmarshal([]byte(out2), &e2)
-
-	id1 := e1["id"].(string)
-	id2 := e2["id"].(string)
-
-	// Complete first task.
-	stdout, _, code := runBujo(t, dir, "complete", id1)
-	if code != 0 {
-		t.Fatalf("complete exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Completed") {
-		t.Errorf("complete output missing confirmation: %s", stdout)
-	}
-
-	// Cancel second task.
-	stdout, _, code = runBujo(t, dir, "cancel", id2)
-	if code != 0 {
-		t.Fatalf("cancel exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Cancelled") {
-		t.Errorf("cancel output missing confirmation: %s", stdout)
-	}
-
-	// Verify via list --json.
-	stdout, _, _ = runBujo(t, dir, "list", "--json")
-	var entries []map[string]interface{}
-	json.Unmarshal([]byte(stdout), &entries)
-
-	for _, e := range entries {
-		switch e["id"] {
-		case id1:
-			if e["status"] != "completed" {
-				t.Errorf("task %s status = %v, want completed", id1, e["status"])
+// Conduit may run several calls at once and the CLI can run beside it:
+// every write must land, each in its own commit.
+func TestConcurrentWrites(t *testing.T) {
+	dir := journal(t)
+	const n = 12
+	var wg sync.WaitGroup
+	errs := make(chan string, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var out, errOut string
+			var code int
+			if i%2 == 0 {
+				out, errOut, code = run(t, dir, "", "log", fmt.Sprintf("Task %d", i))
+			} else {
+				req := fmt.Sprintf(`{"protocol":1,"tool":"log","args":{"text":"Task %d"},"context":{"origin":"tap","principal":"owner"}}`, i)
+				out, errOut, code = run(t, dir, req, "conduit", "call", "log")
 			}
-		case id2:
-			if e["status"] != "cancelled" {
-				t.Errorf("task %s status = %v, want cancelled", id2, e["status"])
+			if code != 0 || strings.Contains(out, `"ok":false`) {
+				errs <- fmt.Sprintf("write %d: exit %d\n%s%s", i, code, out, errOut)
 			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
+	got := data[[]entry](t, dir, "list")
+	if len(got) != n {
+		t.Fatalf("%d entries landed, want %d", len(got), n)
+	}
+	seen := map[string]bool{}
+	for _, e := range got {
+		seen[e.Text] = true
+	}
+	if len(seen) != n {
+		t.Errorf("%d distinct entries, want %d", len(seen), n)
+	}
+	log := exec.Command("git", "log", "--oneline")
+	log.Dir = dir
+	out, _ := log.Output()
+	if lines := strings.Count(string(out), "\n"); lines != n+1 {
+		t.Errorf("%d commits, want %d (init and one per write)", lines, n+1)
+	}
+	has(t, ok(t, dir, "stats"), "6 cli", "6 tap")
+}
+
+// The plugin protocol end to end, as Conduit runs it: every view draws
+// through the binary, and a row's action is one `conduit call`.
+func TestPluginViewsAndTapsThroughTheBinary(t *testing.T) {
+	dir := journal(t)
+	ok(t, dir, "config", "set", "--timezone", "UTC")
+	task := data[entry](t, dir, "log", "Order printer paper")
+	ok(t, dir, "collection", "create", "Walk Rex", "--kind", "tracker")
+
+	out, errOut, code := run(t, dir, "", "conduit", "manifest")
+	if code != 0 {
+		t.Fatalf("manifest: exit %d\n%s", code, errOut)
+	}
+	var m conduit.Manifest
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Views) != 9 {
+		t.Fatalf("%d views", len(m.Views))
+	}
+	for _, v := range m.Views {
+		out, errOut, code := run(t, dir, "", "conduit", "view", v.Name)
+		if code != 0 {
+			t.Fatalf("view %s: exit %d\n%s", v.Name, code, errOut)
+		}
+		var res struct {
+			OK    bool
+			Title string
+			Root  map[string]any
+		}
+		if err := json.Unmarshal([]byte(out), &res); err != nil || !res.OK || res.Title == "" || res.Root["type"] == nil {
+			t.Fatalf("view %s: %v\n%s", v.Name, err, out)
 		}
 	}
-}
-
-func TestIntegration_CompleteNonexistent(t *testing.T) {
-	dir := initBujoDir(t)
-
-	_, stderr, code := runBujo(t, dir, "complete", "deadbeef")
-	if code == 0 {
-		t.Error("expected non-zero exit code")
+	if _, _, code := run(t, dir, "", "conduit", "view", "nonsense"); code == 0 {
+		t.Error("an unknown view must be a protocol failure")
 	}
-	if !strings.Contains(stderr, "no entry found") {
-		t.Errorf("error should mention 'no entry found': %s", stderr)
+
+	// A sheet view takes its arguments on stdin, and only says what a
+	// collection holds when asked for that collection.
+	ok(t, dir, "collection", "create", "Gifts", "--kind", "records")
+	ok(t, dir, "collection", "add", "Gifts", "--line", "who: Rex; what: A ball")
+	out, _, _ = run(t, dir, `{"protocol":1,"view":"collections","supports":["surface.sheet.v1"]}`, "conduit", "view", "collections")
+	has(t, out, `"sheet":{"args":{"name":"gifts"},"view":"collection"}`)
+	if strings.Contains(out, "A ball") {
+		t.Errorf("the collections tile shows a record:\n%s", out)
 	}
-}
+	out, _, _ = run(t, dir, "", "conduit", "view", "collections")
+	if strings.Contains(out, `"sheet"`) || strings.Contains(out, "A ball") {
+		t.Errorf("without the capability the tile names a sheet or shows a record:\n%s", out)
+	}
+	out, _, _ = run(t, dir, `{"protocol":1,"view":"collection","args":{"name":"gifts"},"supports":["surface.sheet.v1"]}`, "conduit", "view", "collection")
+	has(t, out, `"title":"Gifts"`, `"subtitle":"who: Rex"`, `"collection_record_remove"`)
+	if _, _, code := run(t, dir, `{"protocol":1,"view":"today"}`, "conduit", "view", "collection"); code == 0 {
+		t.Error("a request naming another view must be a protocol failure")
+	}
 
-// ── Migrate ──
-
-func TestIntegration_MigrateDaily(t *testing.T) {
-	dir := initBujoDir(t)
-
-	out, _, _ := runBujo(t, dir, "add", "--type", "task", "--text", "Migrate me", "--json")
-	var e map[string]interface{}
-	json.Unmarshal([]byte(out), &e)
-	id := e["id"].(string)
-
-	stdout, _, code := runBujo(t, dir, "migrate", id, "--to", "2026-04-01")
+	// A tap: complete, recorded with origin tap, the views to redraw named.
+	req := fmt.Sprintf(`{"protocol":1,"tool":"complete","args":{"id":%q},"context":{"origin":"tap","principal":"owner"}}`, task.ID)
+	out, errOut, code = run(t, dir, req, "conduit", "call", "complete")
 	if code != 0 {
-		t.Fatalf("migrate exit code = %d", code)
+		t.Fatalf("call: exit %d\n%s", code, errOut)
 	}
-	if !strings.Contains(stdout, "Migrated") {
-		t.Errorf("migrate output missing confirmation: %s", stdout)
-	}
+	has(t, out, `"ok":true`, `"today"`, `"ritual"`)
+	out, _, _ = run(t, dir, "", "conduit", "view", "today")
+	has(t, out, `"icon":"bujo-done"`, `"tap":"reopen"`)
+	has(t, ok(t, dir, "stats"), "tap")
 
-	// Verify the entry moved to the new date via --json list.
-	listOut, _, _ := runBujo(t, dir, "list", "--date", "2026-04-01", "--json")
-	var entries []map[string]interface{}
-	json.Unmarshal([]byte(listOut), &entries)
-
-	found := false
-	for _, entry := range entries {
-		if entry["id"] == id {
-			found = true
-			if entry["date"] != "2026-04-01" {
-				t.Errorf("migrated entry date = %v, want 2026-04-01", entry["date"])
-			}
-		}
-	}
-	if !found {
-		t.Error("migrated entry not found on target date")
-	}
-}
-
-func TestIntegration_MigrateToFuture(t *testing.T) {
-	dir := initBujoDir(t)
-
-	out, _, _ := runBujo(t, dir, "add", "--type", "task", "--text", "Defer me", "--json")
-	var e map[string]interface{}
-	json.Unmarshal([]byte(out), &e)
-	id := e["id"].(string)
-
-	stdout, _, code := runBujo(t, dir, "migrate", id, "--future", "--month", "2026-06")
-	if code != 0 {
-		t.Fatalf("migrate --future exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "future") || !strings.Contains(stdout, "Migrated") {
-		t.Errorf("migrate --future output missing confirmation: %s", stdout)
-	}
-
-	// Verify it appears in future list.
-	futOut, _, _ := runBujo(t, dir, "future", "list", "--json")
-	var items []map[string]interface{}
-	json.Unmarshal([]byte(futOut), &items)
-	found := false
-	for _, item := range items {
-		if item["text"] == "Defer me" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("migrated entry not in future log")
-	}
-}
-
-// ── Search ──
-
-func TestIntegration_Search(t *testing.T) {
-	dir := initBujoDir(t)
-
-	runBujo(t, dir, "add", "--type", "task", "--text", "Fix the sprinkler system")
-	runBujo(t, dir, "add", "--type", "note", "--text", "Call the plumber about sprinkler")
-	runBujo(t, dir, "add", "--type", "task", "--text", "Buy groceries")
-
-	stdout, _, code := runBujo(t, dir, "search", "sprinkler")
-	if code != 0 {
-		t.Fatalf("search exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Fix the sprinkler system") {
-		t.Errorf("search missing task result: %s", stdout)
-	}
-	if !strings.Contains(stdout, "Call the plumber") {
-		t.Errorf("search missing note result: %s", stdout)
-	}
-	if strings.Contains(stdout, "Buy groceries") {
-		t.Error("search should not include unmatched entries")
-	}
-}
-
-func TestIntegration_SearchJSON(t *testing.T) {
-	dir := initBujoDir(t)
-
-	runBujo(t, dir, "add", "--type", "task", "--text", "Searchable item")
-
-	stdout, _, code := runBujo(t, dir, "search", "Searchable", "--json")
-	if code != 0 {
-		t.Fatalf("search --json exit code = %d", code)
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
-		t.Fatalf("search --json not valid JSON: %v", err)
-	}
-	daily := result["daily"].([]interface{})
-	if len(daily) != 1 {
-		t.Errorf("expected 1 daily result, got %d", len(daily))
-	}
-}
-
-// ── Stale ──
-
-func TestIntegration_Stale(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Add an open task (Created=now, so use --days 0 to consider any task stale).
-	runBujo(t, dir, "add", "--type", "task", "--text", "Ancient task")
-
-	// With --days 0, any open task is stale.
-	stdout, _, code := runBujo(t, dir, "stale", "--days", "0")
-	if code != 0 {
-		t.Fatalf("stale exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Ancient task") {
-		t.Errorf("stale output missing task: %s", stdout)
-	}
-}
-
-// ── Monthly ──
-
-func TestIntegration_Monthly(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Set monthly.
-	stdout, _, code := runBujo(t, dir, "monthly", "set", "--month", "2026-03", "--theme", "Ship it", "--goals", "Finish bujo,Write tests", "--focus", "Delivery")
-	if code != 0 {
-		t.Fatalf("monthly set exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Ship it") {
-		t.Errorf("monthly set output missing theme: %s", stdout)
-	}
-
-	// Show monthly.
-	stdout, _, code = runBujo(t, dir, "monthly", "show", "--month", "2026-03")
-	if code != 0 {
-		t.Fatalf("monthly show exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Ship it") {
-		t.Errorf("monthly show missing theme: %s", stdout)
-	}
-	if !strings.Contains(stdout, "Delivery") {
-		t.Errorf("monthly show missing focus: %s", stdout)
-	}
-}
-
-// ── Future ──
-
-func TestIntegration_Future(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Add future entry.
-	stdout, _, code := runBujo(t, dir, "future", "add", "--text", "Conference prep", "--month", "2026-06", "--priority", "--category", "travel", "--tags", "vacation,fun")
-	if code != 0 {
-		t.Fatalf("future add exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Conference prep") {
-		t.Errorf("future add output missing text: %s", stdout)
-	}
-
-	// List future.
-	stdout, _, code = runBujo(t, dir, "future", "list")
-	if code != 0 {
-		t.Fatalf("future list exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Conference prep") {
-		t.Errorf("future list missing entry: %s", stdout)
-	}
-
-	// Complete future entry.
-	jsonOut, _, _ := runBujo(t, dir, "future", "list", "--json")
-	var items []map[string]interface{}
-	json.Unmarshal([]byte(jsonOut), &items)
-	if len(items) == 0 {
-		t.Fatal("no future items to complete")
-	}
-	fid := items[0]["id"].(string)
-
-	stdout, _, code = runBujo(t, dir, "future", "complete", fid)
-	if code != 0 {
-		t.Fatalf("future complete exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Completed") || !strings.Contains(stdout, "Conference prep") {
-		t.Errorf("future complete missing confirmation: %s", stdout)
-	}
-}
-
-// ── Collection ──
-
-func TestIntegration_Collection(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Create collection.
-	stdout, _, code := runBujo(t, dir, "collection", "create", "Books", "--description", "Reading list")
-	if code != 0 {
-		t.Fatalf("collection create exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Created") {
-		t.Errorf("collection create missing confirmation: %s", stdout)
-	}
-
-	// Add entry.
-	stdout, _, code = runBujo(t, dir, "collection", "add", "Books", "--entry", `{"title":"Dune","author":"Herbert"}`)
-	if code != 0 {
-		t.Fatalf("collection add exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Added") {
-		t.Errorf("collection add missing confirmation: %s", stdout)
-	}
-
-	// Show collection.
-	stdout, _, code = runBujo(t, dir, "collection", "show", "Books")
-	if code != 0 {
-		t.Fatalf("collection show exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Dune") {
-		t.Errorf("collection show missing entry: %s", stdout)
-	}
-	if !strings.Contains(stdout, "Herbert") {
-		t.Errorf("collection show missing author: %s", stdout)
-	}
-
-	// List all collections.
-	stdout, _, code = runBujo(t, dir, "collection", "list")
-	if code != 0 {
-		t.Fatalf("collection list exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "Books") {
-		t.Errorf("collection list missing collection: %s", stdout)
-	}
-}
-
-// ── Config ──
-
-func TestIntegration_Config(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// Show config.
-	stdout, _, code := runBujo(t, dir, "config", "show")
-	if code != 0 {
-		t.Fatalf("config show exit code = %d", code)
-	}
-	if !strings.Contains(stdout, "stale") || !strings.Contains(stdout, "timezone") {
-		t.Errorf("config show missing expected fields: %s", stdout)
-	}
-
-	// Set config using actual flags.
-	stdout, _, code = runBujo(t, dir, "config", "set", "--nag-days", "10")
-	if code != 0 {
-		t.Fatalf("config set exit code = %d", code)
-	}
-
-	// Verify change.
-	stdout, _, _ = runBujo(t, dir, "config", "show", "--json")
-	var cfg map[string]interface{}
-	json.Unmarshal([]byte(stdout), &cfg)
-	if val, ok := cfg["stale_threshold_days"]; ok {
-		if val != float64(10) {
-			t.Errorf("stale_threshold_days = %v, want 10", val)
-		}
-	}
-}
-
-// ── Export ──
-
-func TestIntegration_Export(t *testing.T) {
-	dir := initBujoDir(t)
-	exportDir := t.TempDir()
-
-	// Add some data.
-	runBujo(t, dir, "add", "--type", "task", "--text", "Export test task")
-	runBujo(t, dir, "future", "add", "--text", "Future export item", "--month", "2026-06")
-
-	// Run export.
-	stdout, _, code := runBujo(t, dir, "export", "--target", exportDir)
-	if code != 0 {
-		t.Fatalf("export exit code = %d", code)
-	}
-	_ = stdout
-
-	// Verify files exist.
-	dailyFiles, _ := filepath.Glob(filepath.Join(exportDir, "Daily", "*.md"))
-	if len(dailyFiles) == 0 {
-		t.Error("export produced no daily files")
-	}
-}
-
-// ── Not Initialized ──
-
-func TestIntegration_NotInitialized(t *testing.T) {
-	dir := t.TempDir() // NOT initialized
-
-	_, stderr, code := runBujo(t, dir, "add", "--type", "task", "--text", "should fail")
-	if code != 5 {
-		t.Errorf("expected exit code 5 (not initialized), got %d", code)
-	}
-	if !strings.Contains(stderr, "not initialized") {
-		t.Errorf("error should mention 'not initialized': %s", stderr)
-	}
-}
-
-// ── Full Lifecycle Workflow ──
-
-func TestIntegration_FullLifecycle(t *testing.T) {
-	dir := initBujoDir(t)
-
-	// 1. Add tasks.
-	out1, _, _ := runBujo(t, dir, "add", "--type", "task", "--text", "Buy milk", "--json")
-	out2, _, _ := runBujo(t, dir, "add", "--type", "task", "--text", "Fix fence", "--priority", "--json")
-	out3, _, _ := runBujo(t, dir, "add", "--type", "task", "--text", "Plan vacation", "--json")
-	runBujo(t, dir, "add", "--type", "event", "--text", "Dentist", "--time", "09:00")
-	runBujo(t, dir, "add", "--type", "note", "--text", "Remember to call Mom")
-
-	var e1, e2, e3 map[string]interface{}
-	json.Unmarshal([]byte(out1), &e1)
-	json.Unmarshal([]byte(out2), &e2)
-	json.Unmarshal([]byte(out3), &e3)
-
-	// 2. Complete one, cancel one, migrate one to future.
-	runBujo(t, dir, "complete", e1["id"].(string))
-	runBujo(t, dir, "cancel", e2["id"].(string))
-	runBujo(t, dir, "migrate", e3["id"].(string), "--future", "--month", "2026-07", "--category", "travel")
-
-	// 3. Set monthly theme.
-	runBujo(t, dir, "monthly", "set", "--theme", "Integration test month")
-
-	// 4. Create collection and add entry.
-	runBujo(t, dir, "collection", "create", "Wines")
-	runBujo(t, dir, "collection", "add", "Wines", "--entry", `{"name":"Chateau Margaux","year":"2015"}`)
-
-	// 5. List and verify all statuses.
-	listOut, _, _ := runBujo(t, dir, "list", "--json")
-	var entries []map[string]interface{}
-	json.Unmarshal([]byte(listOut), &entries)
-
-	statusMap := make(map[string]string)
-	for _, e := range entries {
-		if id, ok := e["id"].(string); ok {
-			statusMap[id] = e["status"].(string)
-		}
-	}
-
-	if statusMap[e1["id"].(string)] != "completed" {
-		t.Error("Buy milk should be completed")
-	}
-	if statusMap[e2["id"].(string)] != "cancelled" {
-		t.Error("Fix fence should be cancelled")
-	}
-	if statusMap[e3["id"].(string)] != "migrated_to_future" {
-		t.Error("Plan vacation should be migrated_to_future")
-	}
-
-	// 6. Verify future log.
-	futOut, _, _ := runBujo(t, dir, "future", "list", "--json")
-	var futItems []map[string]interface{}
-	json.Unmarshal([]byte(futOut), &futItems)
-	found := false
-	for _, item := range futItems {
-		if item["text"] == "Plan vacation" {
-			found = true
-			if item["category"] != "travel" {
-				t.Errorf("future entry category = %v, want 'travel'", item["category"])
-			}
-		}
-	}
-	if !found {
-		t.Error("Plan vacation not in future log")
-	}
-
-	// 7. Export.
-	exportDir := t.TempDir()
-	_, _, code := runBujo(t, dir, "export", "--target", exportDir)
-	if code != 0 {
-		t.Fatalf("export failed with code %d", code)
-	}
-	dailyFiles, _ := filepath.Glob(filepath.Join(exportDir, "Daily", "*.md"))
-	if len(dailyFiles) == 0 {
-		t.Error("export produced no daily files")
-	}
-
-	// 8. Search.
-	searchOut, _, _ := runBujo(t, dir, "search", "milk")
-	if !strings.Contains(searchOut, "Buy milk") {
-		t.Error("search for 'milk' should find 'Buy milk'")
+	// reflect and the future log's push, as commands.
+	has(t, ok(t, dir, "reflect", "Slow start, good finish"), "Reflection saved")
+	item := data[entry](t, dir, "future", "add", "Trip to the coast", "--month", "2027-01")
+	has(t, ok(t, dir, "schedule", item.ID, "--month", "+1"), "Rescheduled")
+	if got := data[[]entry](t, dir, "future", "list"); len(got) != 1 || got[0].Month != "2027-02" {
+		t.Fatalf("pushed item: %+v", got)
 	}
 }

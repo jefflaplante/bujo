@@ -11,8 +11,8 @@ make install
 # Initialize a new bujo data directory
 bujo init
 
-# Add your first task
-bujo add "Try out bujo"
+# Log your first task
+bujo log "Try out bujo"
 
 # See today's log
 bujo list
@@ -52,142 +52,114 @@ Requires Go 1.21+. No other dependencies.
 
 ## Usage
 
-### Daily Entries
+Every command has `--help`. Ids are 8 characters; a unique prefix works.
+Dates take `YYYY-MM-DD`, `today`, `tomorrow` or `yesterday`; months take
+`YYYY-MM`, `this`, `next` or `last`.
+
+### Rapid logging
 
 ```bash
-# Add a task (default type)
-bujo add "Fix sprinkler zone 3"
-
-# Add with priority flag
-bujo add --priority "Schedule quarterly review"
-
-# Add an event with date and time
-bujo add --type event --date 2026-03-30 --time "14:00" "Dentist appointment"
-
-# Add a note
-bujo add --type note "Interesting article about Go generics"
-
-# Add with tags
-bujo add --tags "infra,devops" "Fix backup script errors"
-
-# Add to a specific date (not today)
-bujo add --date 2026-03-25 "Retroactive note about Monday"
+bujo log "Renew the Acme certificate"        # a task (the default)
+bujo log "o Standup @09:30"                  # an event with a time
+bujo log "- Paint colour is on the tin"      # a note
+bujo log "* . Draft the capacity plan #ops"  # priority, with a tag
+bujo log "Plan the January trip" --scope month           # this month's task page
+bujo log "Seal the deck" --collection "Home projects"    # a collection's page
+bujo log "Outline the sections" --parent 7d1f            # nested under an entry
 ```
 
-### View Entries
+A leading `.` `o` `-` picks task, event or note; a leading `*` `!` `?` marks
+priority, inspiration or explore. `bujo add` takes the same fields as flags.
+
+### Pages
 
 ```bash
-# Today's log
-bujo list
-
-# Specific date
-bujo list --date 2026-03-25
-
-# Date range
-bujo list --from 2026-03-24 --to 2026-03-28
-
-# Filter by type and status
-bujo list --type task --status open
+bujo list                          # today's log, in the order it was written
+bujo list --date yesterday
+bujo list --from 2026-12-01 --to 2026-12-07
+bujo list --scope month            # this month's task page
+bujo future list                   # later months and someday
+bujo collection show "Home projects"
+bujo search acme
 ```
 
-### Task Lifecycle
+### A task gets a mark
+
+A task is open until you decide it. A marked task stays on its page, as on
+paper.
 
 ```bash
-# Complete a task (use UUID prefix)
-bujo complete a1b2c3
-
-# Cancel a task
-bujo cancel a1b2c3
-
-# Migrate to another date (tracks migration history)
-bujo migrate a1b2c3 --to 2026-03-30
-
-# Migrate to the future log
-bujo migrate a1b2c3 --to-future --target-month 2026-04
+bujo complete 7d1f                 # done
+bujo reopen 7d1f                   # take back a complete or a cancel
+bujo cancel 7d1f                   # struck: no longer worth doing
+bujo migrate 7d1f                  # to tomorrow; the old day keeps the mark
+bujo migrate 7d1f --to month       # to this month's task page
+bujo migrate 7d1f --collection "Home projects"
+bujo schedule 7d1f --month next    # into the future log
+bujo pull 9a2c                     # a future or month entry onto today
+bujo edit 7d1f --text "Renew both certificates"
+bujo signify 7d1f --signifier priority
+bujo history 7d1f                  # every copy the task left, and each change
 ```
 
-### Stale Task Detection
+Migrating writes an open copy on the target and leaves the original marked,
+so one task can have several entries in one thread. A task migrated three
+times is refused until you write it out again:
 
 ```bash
-# Find tasks that keep getting pushed (3+ migrations or 5+ days open)
-bujo stale
-
-# Custom thresholds
-bujo stale --days 7 --migrations 4
+bujo migrate 7d1f --rewrite "Buy an E27 bulb and fit it"
 ```
 
-### Search
+That cost is deliberate; `bujo config set --rewrite-after 0` turns it off.
+Rewriting a task onto the page it is already on changes its words in place.
+Nothing rolls over by itself.
+
+### Reflection
 
 ```bash
-# Search across all entries
-bujo search "sprinkler"
-
-# Limit to a scope
-bujo search --scope daily "sprinkler"
-bujo search --scope future "taxes"
-bujo search --scope collections "birthday"
+bujo review status                 # what on today is still undecided
+bujo review close --kind morning   # "the day is set"
+bujo reflect "Slow start, good finish"
+bujo review close                  # close the day; refused while tasks are open
+bujo review close --force
+bujo review status --kind month --month last
+bujo stale                         # tasks that keep being put off
+bujo stats                         # the month in numbers
 ```
 
-### Monthly Logs
+### Monthly log, collections, trackers
 
 ```bash
-# Show current month's goals and theme
 bujo monthly show
-
-# Set goals and theme
-bujo monthly set --month 2026-03 \
-  --theme "Ship Conduit v2" \
-  --goals "Finish bujo tool" --goals "Deploy federation"
-
-# Add end-of-month reflection
-bujo monthly set --month 2026-03 \
-  --reflection "Solid month. Bujo rework shipped."
+bujo monthly set --theme "Ship the journal" --goals "Finish the tool,Read two books"
+bujo future add "Trip to the coast" --month 2027-01
+bujo collection create "Home projects"                 # a page of bullets
+bujo collection create "Walk Rex" --kind tracker       # one mark per day
+bujo track "Walk Rex"                                  # toggle today
+bujo collection add Birthdays --entry '{"name":"Rex","date":"January 1"}'
+bujo collection add Birthdays --line 'name: Acme; date: January 1'   # the same, typed
+bujo collection create --line 'records: Gifts'                  # a kind before the name
+bujo collection record_edit Birthdays --id 3fa9 --line 'name: Acme; date: January 2'
+bujo collection record_remove Birthdays --id 3fa9      # gone from the files, kept in git history
+bujo collection rename Gifts --to "Gift ideas"
+bujo collection describe Gifts --description "For the holidays"
+bujo collection delete Gifts                           # everything in it; git revert brings it back
+bujo collection convert Habits --to tracker --dry-run   # records of habits into trackers
 ```
 
-### Future Log
+### Export and upgrade
 
 ```bash
-# List all future items
-bujo future list
-
-# Add a future item
-bujo future add "File 2025 federal taxes" --date 2026-04-15 --priority
-
-# Complete a future item
-bujo future complete a1b2c3
+bujo export                        # Markdown for Obsidian, to the configured path
+bujo export --target /tmp/vault
+bujo upgrade                       # convert a journal from the old single-file layout
 ```
 
-### Collections
-
-```bash
-# List all collections
-bujo collection list
-
-# View entries in a collection
-bujo collection show birthdays
-
-# Add an entry (JSON object)
-bujo collection add birthdays '{"name":"Alice","date":"2025-06-15","relation":"friend"}'
-
-# Create a new collection
-bujo collection create "home-projects" --description "House improvement backlog"
-```
-
-### Export to Obsidian
-
-```bash
-# Export everything to Obsidian (path from config.json)
-bujo export
-
-# Export to a specific path
-bujo export --target /path/to/obsidian/BuJo
-
-# Export only daily logs
-bujo export --scope daily
-
-# Preview without writing
-bujo export --dry-run
-```
+A journal written by an older bujo (one `daily.json`) must be upgraded
+once; every other command says so. The upgrade is one commit and running
+it again changes nothing. On an up-to-date journal `bujo upgrade` also
+gives every record of a records collection the id (`_id`) that editing
+and removing one record needs.
 
 Each export maintains three shortcut symlinks in the vault root —
 `TODAY.md`, `WEEK.md`, and `MONTH.md` — pointing at the current day,
@@ -201,17 +173,19 @@ Default: `~/.bujo/` (override with `--dir` flag or `BUJO_DIR` env var).
 
 ```
 ~/.bujo/
-├── daily.json          # daily log entries (tasks, events, notes)
-├── monthly.json        # monthly goals, themes, reflections
-├── future.json         # forward-looking items
-├── collections.json    # index of collection topics
-├── collections/        # one JSON file per topic
-│   ├── birthdays.json
-│   └── bills.json
-└── config.json         # export target, nag thresholds
+├── entries/2026-12.json   # one file per month: day entries and the month's task page
+├── future.json            # the future log
+├── monthly.json           # theme, goals, focus, reflection per month
+├── collections.json       # index of collections
+├── collections/           # one file per bullets or records collection
+├── trackers.json          # the days each tracker is marked
+├── reviews.json           # days set, days closed, months closed
+├── events/2026.jsonl      # one line per change: what, when, by cli, tap or agent
+└── config.json            # layout version, time zone, thresholds, export target
 ```
 
-The data directory is a git repository. Every mutation auto-commits.
+The data directory is a git repository. Every command that changes
+something is one commit, and it rewrites only the month it touches.
 
 ## Design Principles
 
@@ -227,12 +201,13 @@ The data directory is a git repository. Every mutation auto-commits.
 ### Conduit plugin
 
 bujo is a Conduit plugin (protocol 1). Conduit runs it once per request and
-gets typed tools (`bujo_add`, `bujo_list`, `bujo_complete`, …) instead of
-driving the CLI through a shell:
+gets typed tools (`bujo_log`, `bujo_list`, `bujo_complete`, …) instead of
+driving the CLI through a shell. Every command above is also a tool with the
+same arguments:
 
 ```bash
 bujo conduit manifest                     # tools, views and a guide for the agent, as JSON
-echo '{"protocol":1,"args":{"text":"Water plants"}}' | bujo conduit call add
+echo '{"protocol":1,"args":{"text":"Water plants"}}' | bujo conduit call log
 bujo conduit view today                   # today's log as a Conduit surface scene
 ```
 
@@ -240,12 +215,14 @@ Declare it in Conduit's config:
 
 ```json
 "plugins": {"entries": [{"name": "bujo", "path": "/home/me/.local/bin/bujo",
-                         "tiles": ["today", "stale"]}]}
+                         "tiles": ["ritual", "today", "month", "future",
+                                   "migration", "trackers", "collections", "stale"]}]}
 ```
 
-`tiles` puts the `today` and `stale` views on the rich client's home screen,
-redrawn whenever a call changes them. Swipe a task to complete it, move it to
-tomorrow or cancel it; each swipe is one bujo call, with no agent turn.
+`tiles` puts the journal's pages on the rich client's home screen, redrawn
+whenever a call changes them. Tap a bullet to complete it, swipe or drag it
+to migrate, schedule or strike it, type a line to log one; each gesture is
+one bujo call, with no agent turn.
 
 `BUJO_DIR` can be passed through the entry's `env`. Dates such as "today"
 follow the journal's `timezone` setting, not the time zone Conduit runs in.
@@ -254,7 +231,7 @@ manifest` fails, so Conduit lists the plugin as not loaded with the reason
 (nothing is created, so a mistyped `BUJO_DIR` never starts an empty journal).
 Each command locks the journal, so Conduit's parallel calls and your own CLI
 use are safe together.
-Tools, views, swipes, locking and the code: [docs/conduit.md](docs/conduit.md).
+Tools, views, gestures, locking and the code: [docs/conduit.md](docs/conduit.md).
 The protocol is described in Conduit's `docs/plugins.md`.
 
 ### Skill file
