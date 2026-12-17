@@ -50,14 +50,23 @@ echo '{"protocol":1,"args":{"text":"Water plants"}}' | bujo conduit call log
 bujo conduit view today                   # today's log as a Conduit scene
 ```
 
+The protocol plumbing (request decoding, origins, the manifest check, sheet
+stripping, the `paths` tool, the journal lock) is the shared
+[aegis-plugin-sdk](https://github.com/jefflaplante/aegis-plugin-sdk);
+bujo supplies the tools, the views and the journal.
+
 - `manifest` fails (exit 1, a message on stderr) when the directory has no
   journal. Conduit then lists the plugin as not loaded and creates nothing.
   On a journal in the old single-file layout the manifest loads and every
   tool answers "run `bujo upgrade`".
 - `call` prints `{"ok": true, "content", "data", "changed"}`, or
   `{"ok": false, "error"}` for a refusal the model should read (an unknown
-  id, a task that is not open, a task that must be rewritten). A non-zero
-  exit means something broke.
+  tool or argument, an unknown id, a task that is not open, a task that must
+  be rewritten). A journal file that cannot be read, parsed or written, or
+  a failed git commit, is a protocol failure: exit 1 with the message on
+  stderr. A view answers the same way.
+- A call with no `context.origin` is the owner's own (`cli`); an origin
+  bujo does not know is refused.
 - `changed` names the views a call changed, so Conduit redraws their tiles.
   Stale lists open tasks of every scope, so every change to a task names
   it. `TestChangedNamesEveryViewThatChanged` draws every view before and
@@ -194,13 +203,14 @@ its marks.
 
 ### Collection sheets
 
-With a gateway that lists `surface.sheet.v1` in the view request's
-`supports`, every folder row of the `collections` tile carries
+Every folder row of the `collections` tile carries
 `sheet: {view: "collection", args: {name: <slug>}}`, and a client that
 opens sheets shows the collection over the home screen when the row is
-tapped. Without it (an older gateway, or `bujo conduit view collections`
-run by hand with nothing on stdin) the rows are plain and open nothing;
-the content is then reached through the tools and the CLI only. The tile
+tapped. For a gateway that does not list `surface.sheet.v1` in the view
+request's `supports` (an older gateway, or a request on stdin without it)
+the SDK takes those out, so the rows are plain and open nothing; the
+content is then reached through the tools and the CLI only. Run by hand at
+a terminal, `bujo conduit view collections` draws the full scene. The tile
 is the same either way: names, kinds, descriptions and counts.
 
 What the sheet draws, by kind:
@@ -258,12 +268,12 @@ bujo collection convert Habits --to tracker
 
 Conduit may run several bujo processes at once: parallel read calls, a
 write beside them, the `conduit plugins` CLI, and your own `bujo` commands.
-So every bujo command, except `init`, `version`, `help`, `manifest` and
-`completion`, works like this:
+So every bujo command, except `init`, `version`, `help`, `paths`,
+`completion`, the plugin's manifest and its `paths` tool, works like this:
 
 - It holds an exclusive `flock` on the journal directory for the whole
-  command (`internal/store/lock_unix.go`). It waits up to 10 seconds, then
-  fails with "journal … is busy".
+  command (the SDK's `lock` package, through `internal/store/lock.go`). It
+  waits up to 10 seconds, then fails with "journal … is busy".
 - It writes each file through a temporary file of its own
   (`os.CreateTemp` beside the target), then renames it into place.
 
@@ -273,11 +283,15 @@ reverted.
 
 ## Code
 
-- `cmd/conduit.go`: the `conduit` command (manifest, call, view).
+- `cmd/conduit.go`: the `conduit` command (manifest, call, view), served
+  by the SDK's `plugin.Main`.
 - `cmd/tools.go`: the CLI commands, generated from the tool definitions.
-- `internal/conduit/protocol.go`: the protocol's JSON types.
-- `internal/conduit/plugin.go`: the manifest, tools and argument checks.
-- `internal/conduit/views.go`: the eight scenes and their actions.
+- `internal/conduit/plugin.go`: the plugin (`Journal.Plugin`), its tools
+  and which errors are refusals.
+- `internal/conduit/paths.go`: where the journal is (`datadir`) and the
+  `paths` report.
+- `internal/conduit/views.go`, `collections.go`: the scenes and their
+  actions.
 - `internal/store/`: the journal (`store.go` files and commits,
   `entries.go` entries and moves, `pages.go` collections, trackers, months
   and reviews, `upgrade.go`, `rapid.go` the rapid-logging parser).
@@ -285,6 +299,13 @@ reverted.
   - `internal/conduit/plugin_test.go`: the manifest, every tool, every view
     checked against Conduit's scene rules, and each gesture run as Conduit
     runs it.
+  - `internal/conduit/sdk_test.go`: the SDK's plugin checks on an empty and
+    a full journal, every sheet for each kind of gateway, and golden files
+    of the main tiles (`UPDATE_GOLDEN=1 go test ./internal/conduit` writes
+    them).
+  - `cmd/gateway_test.go`: the built binary through the SDK's stand-in
+    gateway: agent calls, a tap, refusals, `paths`, a current and a legacy
+    gateway's views, and a fault.
   - `cmd/integration_test.go`: the built binary end to end: every command,
     the views and a tap over the protocol, the upgrade, parallel writes.
 

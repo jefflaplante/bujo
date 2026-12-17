@@ -237,7 +237,8 @@ manifest` fails, so Conduit lists the plugin as not loaded with the reason
 Each command locks the journal, so Conduit's parallel calls and your own CLI
 use are safe together.
 Tools, views, gestures, locking and the code: [docs/conduit.md](docs/conduit.md).
-The protocol is described in Conduit's `docs/plugins.md`.
+The protocol is described in Conduit's `docs/plugins.md`; bujo serves it
+through the shared [aegis-plugin-sdk](https://github.com/jefflaplante/aegis-plugin-sdk).
 
 ### Skill file
 
