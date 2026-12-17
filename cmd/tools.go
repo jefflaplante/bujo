@@ -8,7 +8,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 	"github.com/jefflaplante/bujo/internal/conduit"
+	"github.com/jefflaplante/bujo/internal/store"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -29,8 +31,15 @@ var toolGroups = map[string]string{
 }
 
 func init() {
+	// The tools as the manifest has them, the SDK's paths among them; the
+	// journal is opened only when a command runs.
+	p := (&conduit.Journal{Store: store.New(""), Version: Version}).Plugin()
+	args := map[string]string{}
+	for _, t := range p.Tools {
+		args[t.Name] = t.Arg
+	}
 	groups := map[string]*cobra.Command{}
-	for _, d := range conduit.Tools() {
+	for _, d := range p.Manifest().Tools {
 		parent, use := rootCmd, d.Name
 		if g, rest, ok := strings.Cut(d.Name, "_"); ok && toolGroups[g] != "" {
 			if groups[g] == nil {
@@ -39,11 +48,13 @@ func init() {
 			}
 			parent, use = groups[g], rest
 		}
-		parent.AddCommand(toolCommand(d, use))
+		parent.AddCommand(toolCommand(d, args[d.Name], use))
 	}
 }
 
-func toolCommand(d conduit.ToolDef, use string) *cobra.Command {
+// toolCommand is the command for one tool; arg names the property it also
+// takes as plain arguments.
+func toolCommand(d protocol.Tool, arg, use string) *cobra.Command {
 	props, _ := d.InputSchema["properties"].(map[string]any)
 	names := make([]string, 0, len(props))
 	for name := range props {
@@ -57,8 +68,8 @@ func toolCommand(d conduit.ToolDef, use string) *cobra.Command {
 		Long:         d.Description,
 		SilenceUsage: true,
 	}
-	if d.Arg != "" {
-		c.Use += " [" + d.Arg + "]"
+	if arg != "" {
+		c.Use += " [" + arg + "]"
 	}
 	// --dry-run and --dry_run are the same flag: a property's name has
 	// underscores, people type hyphens.
@@ -112,19 +123,19 @@ func toolCommand(d conduit.ToolDef, use string) *cobra.Command {
 			}
 		}
 		if len(args) > 0 {
-			if d.Arg == "" {
+			if arg == "" {
 				return fmt.Errorf("%s takes no plain arguments: use its flags", cmd.CommandPath())
 			}
-			if _, dup := call[d.Arg]; dup {
-				return fmt.Errorf("give %s once: as an argument or as --%s", d.Arg, d.Arg)
+			if _, dup := call[arg]; dup {
+				return fmt.Errorf("give %s once: as an argument or as --%s", arg, arg)
 			}
-			call[d.Arg] = strings.Join(args, " ")
+			call[arg] = strings.Join(args, " ")
 		}
 		raw, err := json.Marshal(call)
 		if err != nil {
 			return err
 		}
-		res, err := conduitPlugin().Call(d.Name, raw, conduit.CallContext{Origin: "cli", Principal: "owner"})
+		res, err := openJournal().Plugin().Call(d.Name, raw, protocol.CallContext{Origin: protocol.OriginCLI, Principal: protocol.PrincipalOwner})
 		if err != nil {
 			return err
 		}

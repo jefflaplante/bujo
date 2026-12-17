@@ -1,132 +1,137 @@
 package conduit
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/pathsreport"
+	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	"github.com/jefflaplante/aegis-plugin-sdk/schema"
 	"github.com/jefflaplante/bujo/internal/export"
 	"github.com/jefflaplante/bujo/internal/model"
 	"github.com/jefflaplante/bujo/internal/store"
 )
 
-// Plugin serves the protocol over one journal. Every tool is also a CLI
-// command (cmd/tools.go builds the commands from these definitions), so the
-// command line, the agent and a tap on a tile all run the same code.
-type Plugin struct {
+// Journal is one journal served as a Conduit plugin. Every tool is also a
+// CLI command (cmd/tools.go builds the commands from the plugin's tools),
+// so the command line, the agent and a tap on a tile all run the same code.
+type Journal struct {
 	Store   *store.Store
 	Version string
-	// DirSource says what chose the journal's directory (--dir, $BUJO_DIR,
-	// the default), for the paths report.
-	DirSource string
+	// DirFlag is the --dir flag the journal's directory came from, empty
+	// when none was given, for the paths report.
+	DirFlag string
 }
 
-// handler runs one tool. args is the raw JSON object of the call.
-type handler func(p *Plugin, args json.RawMessage) (*CallResult, error)
-
-// ToolDef is one tool with its handler.
-type ToolDef struct {
-	Tool
-	// Arg names the property the CLI also takes as its first plain argument
-	// (`bujo complete <id>`).
-	Arg string
-	run handler
-}
-
-// errArgs marks a caller mistake, reported as a tool-level failure.
-type errArgs struct{ msg string }
-
-func (e errArgs) Error() string { return e.msg }
-
-func argErr(format string, a ...any) error { return errArgs{fmt.Sprintf(format, a...)} }
-
-// Manifest returns the plugin's manifest.
-func (p *Plugin) Manifest() Manifest {
-	m := Manifest{
-		Protocol:    ProtocolVersion,
+// Plugin is the journal's side of the Conduit plugin protocol.
+func (j *Journal) Plugin() *plugin.Plugin {
+	return &plugin.Plugin{
 		Name:        "bujo",
-		Version:     p.Version,
+		Version:     j.Version,
 		Description: "Bullet journal: daily log, monthly log, future log, collections, trackers and the daily and monthly reflection.",
 		Guide:       guide,
+		Tools:       j.tools(),
+		Views:       j.views(),
+		Check:       j.check,
+		// The journal is locked for every call and view; paths takes no lock.
+		Open:    func() (func(), error) { return j.Store.Lock() },
+		Refused: refused,
+		Paths:   func() *pathsreport.Report { return PathsReport(j.DirFlag, j.Version) },
 	}
-	for _, d := range Tools() {
-		m.Tools = append(m.Tools, d.Tool)
-	}
-	m.Views = views()
-	return m
 }
 
-// Call runs the named tool for the caller ctx describes. A returned error
-// is a protocol failure; a tool-level failure is a CallResult with OK false.
-func (p *Plugin) Call(name string, args json.RawMessage, ctx CallContext) (*CallResult, error) {
-	for _, d := range Tools() {
-		if d.Name != name {
-			continue
-		}
-		p.Store.Origin = ctx.Origin
-		// paths answers for a directory with no journal too.
-		if name != "upgrade" && name != "paths" {
-			if err := p.Store.Ready(); err != nil {
-				return &CallResult{OK: false, Error: err.Error()}, nil
-			}
-		}
-		res, err := d.run(p, args)
-		if err != nil {
-			return &CallResult{OK: false, Error: err.Error()}, nil
-		}
-		res.OK = true
-		if d.Effect == "write" && res.Changed == nil {
-			res.Changed = d.Changes
-		}
-		return res, nil
-	}
-	return nil, fmt.Errorf("unknown tool %q", name)
-}
-
-// decode reads a call's args strictly: unknown fields are refused, so a
-// misspelled argument is reported rather than silently ignored.
-func decode(raw json.RawMessage, v any) error {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = []byte("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return argErr("invalid arguments: %v", err)
+// check fails the load, not every later call: Conduit then reports the
+// plugin as not loaded with this message, and the agent (which has no
+// shell) never gets tools that cannot work. Nothing is created here, so a
+// mistyped BUJO_DIR is not silently a new, empty journal. A journal in the
+// old layout still loads: its tools then say "run bujo upgrade", and the
+// upgrade tool does it.
+func (j *Journal) check() error {
+	if !j.Store.IsInitialized() {
+		return fmt.Errorf("no bujo journal in %s: run `bujo init --dir %s`, or point BUJO_DIR at your journal", j.Store.Dir, j.Store.Dir)
 	}
 	return nil
 }
 
-func (p *Plugin) now() time.Time { return p.Store.Clock() }
+// refused says which of the store's errors the caller can fix: those are
+// a tool failure. Any other (a file that cannot be read or written, one
+// that does not parse, a failed commit) is a protocol failure.
+func refused(err error) (string, bool) {
+	if store.IsInvalid(err) {
+		return err.Error(), true
+	}
+	return "", false
+}
 
-func (p *Plugin) today() string { return p.Store.Today() }
+// handler runs one tool over the journal.
+type handler func(j *Journal, c *plugin.Call) (*plugin.Result, error)
+
+// toolDef is one tool with its handler.
+type toolDef struct {
+	plugin.Tool
+	run handler
+}
+
+// tools is every tool, each run by adapt.
+func (j *Journal) tools() []plugin.Tool {
+	defs := toolDefs()
+	out := make([]plugin.Tool, 0, len(defs))
+	for _, d := range defs {
+		t := d.Tool
+		t.Run = j.adapt(t.Name, d.run)
+		out = append(out, t)
+	}
+	return out
+}
+
+// adapt runs a handler for one call: the call's origin goes on the events
+// the journal records, and every tool but upgrade needs a journal in the
+// current layout.
+func (j *Journal) adapt(name string, run handler) plugin.Handler {
+	return func(c *plugin.Call) (*plugin.Result, error) {
+		j.Store.Origin = c.Origin()
+		if name != "upgrade" {
+			if err := j.Store.Ready(); err != nil {
+				return nil, err
+			}
+		}
+		res, err := run(j, c)
+		if err != nil {
+			return nil, err
+		}
+		res.OK = true
+		return res, nil
+	}
+}
+
+func (j *Journal) now() time.Time { return j.Store.Clock() }
+
+func (j *Journal) today() string { return j.Store.Today() }
 
 // resolveDate accepts today, tomorrow, yesterday or YYYY-MM-DD; "" is def.
-func (p *Plugin) resolveDate(s, def string) (string, error) {
+func (j *Journal) resolveDate(s, def string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "":
 		return def, nil
 	case "today":
-		return p.today(), nil
+		return j.today(), nil
 	case "tomorrow":
-		return p.now().AddDate(0, 0, 1).Format("2006-01-02"), nil
+		return j.now().AddDate(0, 0, 1).Format("2006-01-02"), nil
 	case "yesterday":
-		return p.now().AddDate(0, 0, -1).Format("2006-01-02"), nil
+		return j.now().AddDate(0, 0, -1).Format("2006-01-02"), nil
 	}
 	if _, err := time.Parse("2006-01-02", s); err != nil {
-		return "", argErr("date %q: use YYYY-MM-DD, today, tomorrow or yesterday", s)
+		return "", plugin.Refuse("date %q: use YYYY-MM-DD, today, tomorrow or yesterday", s)
 	}
 	return s, nil
 }
 
 // resolveMonth accepts YYYY-MM, this, next or last; "" is def.
-func (p *Plugin) resolveMonth(s, def string) (string, error) {
-	first := time.Date(p.now().Year(), p.now().Month(), 1, 0, 0, 0, 0, p.now().Location())
+func (j *Journal) resolveMonth(s, def string) (string, error) {
+	first := time.Date(j.now().Year(), j.now().Month(), 1, 0, 0, 0, 0, j.now().Location())
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "":
 		return def, nil
@@ -138,54 +143,31 @@ func (p *Plugin) resolveMonth(s, def string) (string, error) {
 		return first.AddDate(0, -1, 0).Format("2006-01"), nil
 	}
 	if _, err := time.Parse("2006-01", s); err != nil {
-		return "", argErr("month %q: use YYYY-MM, this, next or last", s)
+		return "", plugin.Refuse("month %q: use YYYY-MM, this, next or last", s)
 	}
 	return s, nil
 }
 
 func required(name, v string) error {
 	if strings.TrimSpace(v) == "" {
-		return argErr("%s is required", name)
+		return plugin.Refuse("%s is required", name)
 	}
 	return nil
 }
 
 // ─── Schemas ────────────────────────────────────────────────────────────────
 
-func obj(props map[string]any, req ...string) map[string]any {
-	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
-	if len(req) > 0 {
-		s["required"] = req
-	}
-	return s
-}
-
-func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
-
-func enum(desc string, vals ...string) map[string]any {
-	return map[string]any{"type": "string", "description": desc, "enum": vals}
-}
-
-func boolean(desc string) map[string]any {
-	return map[string]any{"type": "boolean", "description": desc}
-}
-
-func integer(desc string) map[string]any {
-	return map[string]any{"type": "integer", "description": desc, "minimum": 0}
-}
-
-func strs(desc string) map[string]any {
-	return map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string"}}
-}
-
 var (
-	idArg    = str("Entry id, or a unique prefix of it (as shown in list output)")
+	idArg    = schema.String("Entry id, or a unique prefix of it (as shown in list output)")
 	dateArg  = "YYYY-MM-DD, today, tomorrow or yesterday"
 	monthArg = "YYYY-MM, this, next or last"
-	scopeArg = enum("Which page: day (default), month (the month's task page), future (the future log) or collection", "day", "month", "future", "collection")
+	scopeArg = schema.String("Which page: day (default), month (the month's task page), future (the future log) or collection", "day", "month", "future", "collection")
 	sigNames = []string{model.SigPriority, model.SigInspiration, model.SigExplore}
 	statuses = []string{"open", "completed", "migrated", "scheduled", "cancelled", "logged"}
 )
+
+// count is a whole number of at least 0.
+func count(desc string) map[string]any { return schema.With(schema.Integer(desc), "minimum", 0) }
 
 // View sets a change can affect. Stale lists open tasks of every scope, so
 // a change to any task can change it.
@@ -233,234 +215,231 @@ func changedBy(es ...*model.Entry) []string {
 
 // ─── Tools ──────────────────────────────────────────────────────────────────
 
-// Tools lists every tool.
-func Tools() []ToolDef {
+// toolDefs lists every tool. paths is the SDK's (Plugin.Paths).
+func toolDefs() []toolDef {
 	placeProps := func(props map[string]any) map[string]any {
 		props["scope"] = scopeArg
-		props["date"] = str("Day (" + dateArg + "; default today), or a future entry's target day")
-		props["month"] = str("Month page or future target month (" + monthArg + ")")
-		props["collection"] = str("Collection name: write the entry on that collection's page")
-		props["parent"] = str("Id of the entry on the same page to nest this one under")
+		props["date"] = schema.String("Day (" + dateArg + "; default today), or a future entry's target day")
+		props["month"] = schema.String("Month page or future target month (" + monthArg + ")")
+		props["collection"] = schema.String("Collection name: write the entry on that collection's page")
+		props["parent"] = schema.String("Id of the entry on the same page to nest this one under")
 		return props
 	}
-	return []ToolDef{
-		{Tool{Name: "log", Effect: "write", Changes: entryViews,
+	return []toolDef{
+		{plugin.Tool{Name: "log", Effect: plugin.Write, Changes: entryViews,
 			Description: "Rapid logging: write one line. A leading `.` makes a task (the default), `o` an event, `-` a note; leading `*` `!` `?` mark priority, inspiration, explore; `@HH:MM` sets the time and `#tag` words become tags.",
-			InputSchema: obj(placeProps(map[string]any{
-				"text": str("The line, e.g. `* . renew the Acme certificate #ops` or `o standup @09:30`"),
-			}), "text")}, "text", toolLog},
-		{Tool{Name: "add", Effect: "write", Changes: entryViews,
+			Input: schema.Object(placeProps(map[string]any{
+				"text": schema.String("The line, e.g. `* . renew the Acme certificate #ops` or `o standup @09:30`"),
+			}), "text"), Arg: "text"}, toolLog},
+		{plugin.Tool{Name: "add", Effect: plugin.Write, Changes: entryViews,
 			Description: "Add a task, event or note with each field given separately (log is shorter).",
-			InputSchema: obj(placeProps(map[string]any{
-				"text":       str("What to write"),
-				"type":       enum("Entry type (default task)", "task", "event", "note"),
-				"time":       str("HH:MM, mainly for events"),
-				"priority":   boolean("Mark as priority"),
-				"signifiers": map[string]any{"type": "array", "description": "Signifiers", "items": map[string]any{"type": "string", "enum": sigNames}},
-				"tags":       strs("Tags"),
-			}), "text")}, "", toolAdd},
-		{Tool{Name: "list", Effect: "read",
+			Input: schema.Object(placeProps(map[string]any{
+				"text":       schema.String("What to write"),
+				"type":       schema.String("Entry type (default task)", "task", "event", "note"),
+				"time":       schema.String("HH:MM, mainly for events"),
+				"priority":   schema.Boolean("Mark as priority"),
+				"signifiers": schema.Array("Signifiers", map[string]any{"type": "string", "enum": sigNames}),
+				"tags":       schema.Strings("Tags"),
+			}), "text")}, toolAdd},
+		{plugin.Tool{Name: "list", Effect: plugin.Read,
 			Description: "List a page in the order it was logged: a day or range of days (default today), a month's task page, the future log or a collection.",
-			InputSchema: obj(map[string]any{
+			Input: schema.Object(map[string]any{
 				"scope":      scopeArg,
-				"date":       str("Day: " + dateArg + ", or week (default today). Ignored when from/to are given"),
-				"from":       str("Range start, YYYY-MM-DD"),
-				"to":         str("Range end, YYYY-MM-DD"),
-				"month":      str("Month page or future target month (" + monthArg + ")"),
-				"collection": str("Collection name"),
-				"status":     enum("Only entries with this status", statuses...),
-				"type":       enum("Only entries of this type", "task", "event", "note"),
-				"tag":        str("Only entries with this tag"),
-			})}, "", toolList},
-		{Tool{Name: "search", Effect: "read",
+				"date":       schema.String("Day: " + dateArg + ", or week (default today). Ignored when from/to are given"),
+				"from":       schema.String("Range start, YYYY-MM-DD"),
+				"to":         schema.String("Range end, YYYY-MM-DD"),
+				"month":      schema.String("Month page or future target month (" + monthArg + ")"),
+				"collection": schema.String("Collection name"),
+				"status":     schema.String("Only entries with this status", statuses...),
+				"type":       schema.String("Only entries of this type", "task", "event", "note"),
+				"tag":        schema.String("Only entries with this tag"),
+			})}, toolList},
+		{plugin.Tool{Name: "search", Effect: plugin.Read,
 			Description: "Search entries by text (case-insensitive substring) on every page, or one kind of page.",
-			InputSchema: obj(map[string]any{
-				"query": str("Text to find"),
-				"scope": enum("Where to look (default all)", "all", "day", "month", "future", "collection"),
-			}, "query")}, "query", toolSearch},
-		{Tool{Name: "complete", Effect: "write", Changes: entryViews,
+			Input: schema.Object(map[string]any{
+				"query": schema.String("Text to find"),
+				"scope": schema.String("Where to look (default all)", "all", "day", "month", "future", "collection"),
+			}, "query"), Arg: "query"}, toolSearch},
+		{plugin.Tool{Name: "complete", Effect: plugin.Write, Changes: entryViews,
 			Description: "Mark an open task done.",
-			InputSchema: obj(map[string]any{"id": idArg}, "id")}, "id", entryTool("Completed", (*store.Store).Complete)},
-		{Tool{Name: "reopen", Effect: "write", Changes: entryViews,
+			Input:       schema.Object(map[string]any{"id": idArg}, "id"), Arg: "id"}, entryTool("Completed", (*store.Store).Complete)},
+		{plugin.Tool{Name: "reopen", Effect: plugin.Write, Changes: entryViews,
 			Description: "Take back a complete or a cancel: the entry is open (or logged) again.",
-			InputSchema: obj(map[string]any{"id": idArg}, "id")}, "id", entryTool("Reopened", (*store.Store).Reopen)},
-		{Tool{Name: "cancel", Effect: "write", Changes: entryViews,
+			Input:       schema.Object(map[string]any{"id": idArg}, "id"), Arg: "id"}, entryTool("Reopened", (*store.Store).Reopen)},
+		{plugin.Tool{Name: "cancel", Effect: plugin.Write, Changes: entryViews,
 			Description: "Strike an entry: a task no longer worth doing, an event that did not happen, a note that was wrong. It stays on its page, struck through.",
-			InputSchema: obj(map[string]any{"id": idArg}, "id")}, "id", entryTool("Struck", (*store.Store).Cancel)},
-		{Tool{Name: "edit", Effect: "write", Changes: entryViews,
+			Input:       schema.Object(map[string]any{"id": idArg}, "id"), Arg: "id"}, entryTool("Struck", (*store.Store).Cancel)},
+		{plugin.Tool{Name: "edit", Effect: plugin.Write, Changes: entryViews,
 			Description: "Change an entry's text, time, type or tags. Only the fields given change; a note that turns out to be a task takes type task.",
-			InputSchema: obj(map[string]any{
+			Input: schema.Object(map[string]any{
 				"id":   idArg,
-				"text": str("New text"),
-				"time": str("HH:MM, or empty to clear"),
-				"type": enum("New type", "task", "event", "note"),
-				"tags": strs("Tags (replaces the list)"),
-			}, "id")}, "id", toolEdit},
-		{Tool{Name: "signify", Effect: "write", Changes: entryViews,
+				"text": schema.String("New text"),
+				"time": schema.String("HH:MM, or empty to clear"),
+				"type": schema.String("New type", "task", "event", "note"),
+				"tags": schema.Strings("Tags (replaces the list)"),
+			}, "id"), Arg: "id"}, toolEdit},
+		{plugin.Tool{Name: "signify", Effect: plugin.Write, Changes: entryViews,
 			Description: "Set, clear or toggle a signifier in an entry's margin: priority, inspiration or explore.",
-			InputSchema: obj(map[string]any{
+			Input: schema.Object(map[string]any{
 				"id":        idArg,
-				"signifier": enum("Which signifier", sigNames...),
-				"on":        boolean("true sets it, false clears it; leave out to toggle"),
-			}, "id", "signifier")}, "id", toolSignify},
-		{Tool{Name: "migrate", Effect: "write", Changes: entryViews,
+				"signifier": schema.String("Which signifier", sigNames...),
+				"on":        schema.Boolean("true sets it, false clears it; leave out to toggle"),
+			}, "id", "signifier"), Arg: "id"}, toolSignify},
+		{plugin.Tool{Name: "migrate", Effect: plugin.Write, Changes: entryViews,
 			Description: "Move an open task forward. The task stays on its page marked migrated and an open copy is written on the target: a day (default tomorrow), `month` for this month's task page, or a collection. A task already migrated `rewrite_after` times (default 3) is refused unless `rewrite` gives its text written out again; ask the owner whether it is still worth doing before you rewrite.",
-			InputSchema: obj(map[string]any{
+			Input: schema.Object(map[string]any{
 				"id":         idArg,
-				"to":         str("Target: a day (" + dateArg + "; default tomorrow), or `month` / YYYY-MM for a month's task page"),
-				"collection": str("Collection name: migrate into this collection instead"),
-				"rewrite":    str("The task rewritten; the copy takes this text"),
-			}, "id")}, "id", toolMigrate},
-		{Tool{Name: "schedule", Effect: "write", Changes: entryViews,
+				"to":         schema.String("Target: a day (" + dateArg + "; default tomorrow), or `month` / YYYY-MM for a month's task page"),
+				"collection": schema.String("Collection name: migrate into this collection instead"),
+				"rewrite":    schema.String("The task rewritten; the copy takes this text"),
+			}, "id"), Arg: "id"}, toolMigrate},
+		{plugin.Tool{Name: "schedule", Effect: plugin.Write, Changes: entryViews,
 			Description: "Send an open task to the future log. The task stays on its page marked scheduled and an open copy is written in the future log for a month or a day; with neither it is someday. An entry already in the future log only gets the new target.",
-			InputSchema: obj(map[string]any{
+			Input: schema.Object(map[string]any{
 				"id":    idArg,
-				"month": str("Target month (" + monthArg + ", or +1 for one month later than now)"),
-				"date":  str("Target day, YYYY-MM-DD"),
-			}, "id")}, "id", toolSchedule},
-		{Tool{Name: "pull", Effect: "write", Changes: entryViews,
+				"month": schema.String("Target month (" + monthArg + ", or +1 for one month later than now)"),
+				"date":  schema.String("Target day, YYYY-MM-DD"),
+			}, "id"), Arg: "id"}, toolSchedule},
+		{plugin.Tool{Name: "pull", Effect: plugin.Write, Changes: entryViews,
 			Description: "Bring a future-log or month-page entry nearer: it is marked migrated and an open copy is written on today, or on this month's task page with to month.",
-			InputSchema: obj(map[string]any{
+			Input: schema.Object(map[string]any{
 				"id": idArg,
-				"to": enum("Where the copy goes (default: this month for a future entry, today for a month entry)", "today", "month"),
-			}, "id")}, "id", toolPull},
-		{Tool{Name: "future_list", Effect: "read",
+				"to": schema.String("Where the copy goes (default: this month for a future entry, today for a month entry)", "today", "month"),
+			}, "id"), Arg: "id"}, toolPull},
+		{plugin.Tool{Name: "future_list", Effect: plugin.Read,
 			Description: "List the future log: items for later months and someday.",
-			InputSchema: obj(map[string]any{
-				"month":  str("Only this month (" + monthArg + ")"),
-				"status": enum("Only this status (default open)", "open", "completed", "cancelled", "migrated", "all"),
-			})}, "", toolFutureList},
-		{Tool{Name: "future_add", Effect: "write", Changes: futureViews,
+			Input: schema.Object(map[string]any{
+				"month":  schema.String("Only this month (" + monthArg + ")"),
+				"status": schema.String("Only this status (default open)", "open", "completed", "cancelled", "migrated", "all"),
+			})}, toolFutureList},
+		{plugin.Tool{Name: "future_add", Effect: plugin.Write, Changes: futureViews,
 			Description: "Add an item to the future log for a month or a day; with neither it is someday.",
-			InputSchema: obj(map[string]any{
-				"text":     str("What to write (rapid-logging marks work as in log)"),
-				"month":    str("Target month (" + monthArg + ")"),
-				"date":     str("Target day, YYYY-MM-DD"),
-				"priority": boolean("Mark as priority"),
-				"tags":     strs("Tags"),
-			}, "text")}, "text", toolFutureAdd},
-		{Tool{Name: "future_complete", Effect: "write", Changes: futureViews,
+			Input: schema.Object(map[string]any{
+				"text":     schema.String("What to write (rapid-logging marks work as in log)"),
+				"month":    schema.String("Target month (" + monthArg + ")"),
+				"date":     schema.String("Target day, YYYY-MM-DD"),
+				"priority": schema.Boolean("Mark as priority"),
+				"tags":     schema.Strings("Tags"),
+			}, "text"), Arg: "text"}, toolFutureAdd},
+		{plugin.Tool{Name: "future_complete", Effect: plugin.Write, Changes: futureViews,
 			Description: "Mark a future log item done (the same as complete).",
-			InputSchema: obj(map[string]any{"id": idArg}, "id")}, "id", entryTool("Completed", (*store.Store).Complete)},
-		{Tool{Name: "monthly_show", Effect: "read",
+			Input:       schema.Object(map[string]any{"id": idArg}, "id"), Arg: "id"}, entryTool("Completed", (*store.Store).Complete)},
+		{plugin.Tool{Name: "monthly_show", Effect: plugin.Read,
 			Description: "Show a month's theme, goals, focus and reflection, and its task page.",
-			InputSchema: obj(map[string]any{"month": str(monthArg + " (default this month)")})}, "", toolMonthlyShow},
-		{Tool{Name: "monthly_set", Effect: "write", Changes: []string{"month"},
+			Input:       schema.Object(map[string]any{"month": schema.String(monthArg + " (default this month)")})}, toolMonthlyShow},
+		{plugin.Tool{Name: "monthly_set", Effect: plugin.Write, Changes: []string{"month"},
 			Description: "Set a month's theme, goals, focus or reflection. Only the fields given change; goals replaces the whole list.",
-			InputSchema: obj(map[string]any{
-				"month":      str(monthArg + " (default this month)"),
-				"theme":      str("Theme"),
-				"goals":      strs("Goals (replaces the list)"),
-				"focus":      str("Focus"),
-				"reflection": str("End-of-month reflection"),
-			})}, "", toolMonthlySet},
-		{Tool{Name: "review_status", Effect: "read",
+			Input: schema.Object(map[string]any{
+				"month":      schema.String(monthArg + " (default this month)"),
+				"theme":      schema.String("Theme"),
+				"goals":      schema.Strings("Goals (replaces the list)"),
+				"focus":      schema.String("Focus"),
+				"reflection": schema.String("End-of-month reflection"),
+			})}, toolMonthlySet},
+		{plugin.Tool{Name: "review_status", Effect: plugin.Read,
 			Description: "What is still undecided on a day or in a month: the open tasks that need a mark (done, migrated, scheduled or struck) before it can be closed. Nothing rolls over by itself.",
-			InputSchema: obj(map[string]any{
-				"kind":  enum("day (default) or month", "day", "month"),
-				"date":  str("The day (" + dateArg + "; default today)"),
-				"month": str("The month (" + monthArg + "; default this month)"),
-			})}, "", toolReviewStatus},
-		{Tool{Name: "review_close", Effect: "write", Changes: []string{"today", "ritual", "month", "migration"},
+			Input: schema.Object(map[string]any{
+				"kind":  schema.String("day (default) or month", "day", "month"),
+				"date":  schema.String("The day (" + dateArg + "; default today)"),
+				"month": schema.String("The month (" + monthArg + "; default this month)"),
+			})}, toolReviewStatus},
+		{plugin.Tool{Name: "review_close", Effect: plugin.Write, Changes: []string{"today", "ritual", "month", "migration"},
 			Description: "Close a day or a month, or with kind morning say the day is set. A day or month with undecided tasks is refused unless force. reflection is saved as a note tagged reflection.",
-			InputSchema: obj(map[string]any{
-				"kind":       enum("day (default), month or morning", "day", "month", "morning"),
-				"date":       str("The day (" + dateArg + "; default today)"),
-				"month":      str("The month (" + monthArg + "; default this month)"),
-				"reflection": str("One line about the day or month"),
-				"force":      boolean("Close although tasks are undecided"),
-			})}, "", toolReviewClose},
-		{Tool{Name: "reflect", Effect: "write", Changes: []string{"today", "ritual", "month"},
+			Input: schema.Object(map[string]any{
+				"kind":       schema.String("day (default), month or morning", "day", "month", "morning"),
+				"date":       schema.String("The day (" + dateArg + "; default today)"),
+				"month":      schema.String("The month (" + monthArg + "; default this month)"),
+				"reflection": schema.String("One line about the day or month"),
+				"force":      schema.Boolean("Close although tasks are undecided"),
+			})}, toolReviewClose},
+		{plugin.Tool{Name: "reflect", Effect: plugin.Write, Changes: []string{"today", "ritual", "month"},
 			Description: "Write one line about a day (default today) or a month: a note tagged reflection. * ! ? at its start are signifiers, as in log. It does not close the day; review_close does.",
-			InputSchema: obj(map[string]any{
-				"text":  str("The reflection"),
-				"date":  str("The day (" + dateArg + "; default today)"),
-				"month": str("Reflect on a month instead (" + monthArg + ")"),
-			}, "text")}, "text", toolReflect},
-		{Tool{Name: "collection_show", Effect: "read",
+			Input: schema.Object(map[string]any{
+				"text":  schema.String("The reflection"),
+				"date":  schema.String("The day (" + dateArg + "; default today)"),
+				"month": schema.String("Reflect on a month instead (" + monthArg + ")"),
+			}, "text"), Arg: "text"}, toolReflect},
+		{plugin.Tool{Name: "collection_show", Effect: plugin.Read,
 			Description: "Without name: the index of collections. With name: that collection's page (bullets), records or tracker marks.",
-			InputSchema: obj(map[string]any{"name": str("Collection name")})}, "name", toolCollectionShow},
-		{Tool{Name: "collection_create", Effect: "write", Changes: []string{"collections", "trackers"},
+			Input:       schema.Object(map[string]any{"name": schema.String("Collection name")}), Arg: "name"}, toolCollectionShow},
+		{plugin.Tool{Name: "collection_create", Effect: plugin.Write, Changes: []string{"collections", "trackers"},
 			Description: "Create a collection: bullets (a page of entries, the default), records (freeform objects such as birthdays) or tracker (one mark per day, such as a habit).",
-			InputSchema: obj(map[string]any{
-				"name":        str("Collection name"),
-				"kind":        enum("Kind (default bullets)", "bullets", "records", "tracker"),
-				"description": str("What it is for"),
-				"line":        str("Instead of name and kind: the collection as typed on a tile, a name, or `records:` or `tracker:` before it for those kinds"),
-			})}, "name", toolCollectionCreate},
-		{Tool{Name: "collection_add", Effect: "write", Changes: recordViews,
+			Input: schema.Object(map[string]any{
+				"name":        schema.String("Collection name"),
+				"kind":        schema.String("Kind (default bullets)", "bullets", "records", "tracker"),
+				"description": schema.String("What it is for"),
+				"line":        schema.String("Instead of name and kind: the collection as typed on a tile, a name, or `records:` or `tracker:` before it for those kinds"),
+			}), Arg: "name"}, toolCollectionCreate},
+		{plugin.Tool{Name: "collection_add", Effect: plugin.Write, Changes: recordViews,
 			Description: "Add a record (a JSON object of fields) to a records collection. For a bullets collection use log with collection.",
-			InputSchema: obj(map[string]any{
-				"name":  str("Collection name"),
-				"entry": map[string]any{"type": "object", "description": "The record's fields"},
-				"line":  str("Instead of entry: the record as typed, `key: value; key: value`, or plain text (stored as text)"),
-			}, "name")}, "name", toolCollectionAdd},
-		{Tool{Name: "collection_record_edit", Effect: "write", Changes: recordViews,
+			Input: schema.Object(map[string]any{
+				"name":  schema.String("Collection name"),
+				"entry": schema.AnyObject("The record's fields"),
+				"line":  schema.String("Instead of entry: the record as typed, `key: value; key: value`, or plain text (stored as text)"),
+			}, "name"), Arg: "name"}, toolCollectionAdd},
+		{plugin.Tool{Name: "collection_record_edit", Effect: plugin.Write, Changes: recordViews,
 			Description: "Replace the fields of one record of a records collection. The record is named by its id (the `_id` collection_show prints, or a unique prefix of it).",
-			InputSchema: obj(map[string]any{
-				"name":  str("Collection name"),
-				"id":    str("The record's id"),
-				"entry": map[string]any{"type": "object", "description": "The record's new fields, all of them"},
-				"line":  str("Instead of entry: the record as typed, `key: value; key: value`, or plain text"),
-			}, "name", "id")}, "name", toolRecordEdit},
-		{Tool{Name: "collection_record_remove", Effect: "write", Changes: recordViews,
+			Input: schema.Object(map[string]any{
+				"name":  schema.String("Collection name"),
+				"id":    schema.String("The record's id"),
+				"entry": schema.AnyObject("The record's new fields, all of them"),
+				"line":  schema.String("Instead of entry: the record as typed, `key: value; key: value`, or plain text"),
+			}, "name", "id"), Arg: "name"}, toolRecordEdit},
+		{plugin.Tool{Name: "collection_record_remove", Effect: plugin.Write, Changes: recordViews,
 			Description: "Remove one record from a records collection, by its id. The record is gone from the journal's files; the journal's git history still has it.",
-			InputSchema: obj(map[string]any{
-				"name": str("Collection name"),
-				"id":   str("The record's id"),
-			}, "name", "id")}, "name", toolRecordRemove},
-		{Tool{Name: "collection_rename", Effect: "write", Changes: allViews,
+			Input: schema.Object(map[string]any{
+				"name": schema.String("Collection name"),
+				"id":   schema.String("The record's id"),
+			}, "name", "id"), Arg: "name"}, toolRecordRemove},
+		{plugin.Tool{Name: "collection_rename", Effect: plugin.Write, Changes: allViews,
 			Description: "Give a collection a new name. Its entries, records or marks stay with it.",
-			InputSchema: obj(map[string]any{
-				"name": str("The collection's current name"),
-				"to":   str("Its new name"),
-			}, "name", "to")}, "name", toolCollectionRename},
-		{Tool{Name: "collection_describe", Effect: "write", Changes: recordViews,
+			Input: schema.Object(map[string]any{
+				"name": schema.String("The collection's current name"),
+				"to":   schema.String("Its new name"),
+			}, "name", "to"), Arg: "name"}, toolCollectionRename},
+		{plugin.Tool{Name: "collection_describe", Effect: plugin.Write, Changes: recordViews,
 			Description: "Set what a collection is for: the line under its name in the index. An empty description clears it.",
-			InputSchema: obj(map[string]any{
-				"name":        str("Collection name"),
-				"description": str("What it is for"),
-			}, "name")}, "name", toolCollectionDescribe},
-		{Tool{Name: "collection_delete", Effect: "write", Changes: allViews,
+			Input: schema.Object(map[string]any{
+				"name":        schema.String("Collection name"),
+				"description": schema.String("What it is for"),
+			}, "name"), Arg: "name"}, toolCollectionDescribe},
+		{plugin.Tool{Name: "collection_delete", Effect: plugin.Write, Changes: allViews,
 			Description: "Delete a collection and everything in it: its entries, records or marks. Nothing of it stays in the journal's files; the journal's git history still has it (`git revert` the delete's commit brings it back). Ask the owner before calling this.",
-			InputSchema: obj(map[string]any{"name": str("Collection name")}, "name")}, "name", toolCollectionDelete},
-		{Tool{Name: "collection_convert", Effect: "write", Changes: []string{"collections", "trackers"},
+			Input:       schema.Object(map[string]any{"name": schema.String("Collection name")}, "name"), Arg: "name"}, toolCollectionDelete},
+		{plugin.Tool{Name: "collection_convert", Effect: plugin.Write, Changes: []string{"collections", "trackers"},
 			Description: "Turn a records collection of habits into trackers: one tracker per distinct name, marked on the days its records hold. The records collection is left as it is; run it again and nothing changes. Use dry_run first to see what it would make.",
-			InputSchema: obj(map[string]any{
-				"name":        str("The records collection"),
-				"to":          enum("What to turn it into", "tracker"),
-				"dry_run":     boolean("Only say what it would make"),
-				"name_field":  str("The record field naming each habit (default: name, habit, title, tracker or text)"),
-				"dates_field": str("The record field holding the days it was done (default: the one field that holds days)"),
-			}, "name")}, "name", toolCollectionConvert},
-		{Tool{Name: "track", Effect: "write", Changes: []string{"trackers", "collections", "collection"},
+			Input: schema.Object(map[string]any{
+				"name":        schema.String("The records collection"),
+				"to":          schema.String("What to turn it into", "tracker"),
+				"dry_run":     schema.Boolean("Only say what it would make"),
+				"name_field":  schema.String("The record field naming each habit (default: name, habit, title, tracker or text)"),
+				"dates_field": schema.String("The record field holding the days it was done (default: the one field that holds days)"),
+			}, "name"), Arg: "name"}, toolCollectionConvert},
+		{plugin.Tool{Name: "track", Effect: plugin.Write, Changes: []string{"trackers", "collections", "collection"},
 			Description: "Mark a tracker's day: on true fills it, false clears it, left out toggles.",
-			InputSchema: obj(map[string]any{
-				"tracker": str("Tracker name"),
-				"date":    str("The day (" + dateArg + "; default today)"),
-				"on":      boolean("true fills the day, false clears it; leave out to toggle"),
-			}, "tracker")}, "tracker", toolTrack},
-		{Tool{Name: "stats", Effect: "read",
+			Input: schema.Object(map[string]any{
+				"tracker": schema.String("Tracker name"),
+				"date":    schema.String("The day (" + dateArg + "; default today)"),
+				"on":      schema.Boolean("true fills the day, false clears it; leave out to toggle"),
+			}, "tracker"), Arg: "tracker"}, toolTrack},
+		{plugin.Tool{Name: "stats", Effect: plugin.Read,
 			Description: "A month in numbers: tasks by what became of them, events, notes, and the month's changes by command and by origin (cli, tap, agent).",
-			InputSchema: obj(map[string]any{"month": str(monthArg + " (default this month)")})}, "", toolStats},
-		{Tool{Name: "history", Effect: "read",
+			Input:       schema.Object(map[string]any{"month": schema.String(monthArg + " (default this month)")})}, toolStats},
+		{plugin.Tool{Name: "history", Effect: plugin.Read,
 			Description: "One task's whole thread: every copy it left as it was migrated or scheduled, and every change made to them.",
-			InputSchema: obj(map[string]any{"id": idArg}, "id")}, "id", toolHistory},
-		{Tool{Name: "stale", Effect: "read",
+			Input:       schema.Object(map[string]any{"id": idArg}, "id"), Arg: "id"}, toolHistory},
+		{plugin.Tool{Name: "stale", Effect: plugin.Read,
 			Description: "Open tasks that keep being put off: first logged many days ago or migrated many times.",
-			InputSchema: obj(map[string]any{
-				"days":       integer("Days since first logged (default from bujo config)"),
-				"migrations": integer("Times migrated (default from bujo config)"),
-			})}, "", toolStale},
-		{Tool{Name: "export", Effect: "write",
+			Input: schema.Object(map[string]any{
+				"days":       count("Days since first logged (default from bujo config)"),
+				"migrations": count("Times migrated (default from bujo config)"),
+			})}, toolStale},
+		{plugin.Tool{Name: "export", Effect: plugin.Write,
 			Description: "Write the journal as Markdown files for Obsidian, to the configured export path.",
-			InputSchema: obj(map[string]any{"target": str("Directory to write to (default: obsidian_export_path from bujo config)")})}, "", toolExport},
-		{Tool{Name: "paths", Effect: "read",
-			Description: "Where this journal is and what chose that place: the data directory, its config file, entries, event log and git history, the Markdown export target, the environment variables consulted, and any second journal found on the machine. For checking that the command line and the plugin use one journal. Reads only; shows no entries.",
-			InputSchema: obj(map[string]any{})}, "", toolPaths},
-		{Tool{Name: "upgrade", Effect: "write", Changes: entryViews,
+			Input:       schema.Object(map[string]any{"target": schema.String("Directory to write to (default: obsidian_export_path from bujo config)")})}, toolExport},
+		{plugin.Tool{Name: "upgrade", Effect: plugin.Write, Changes: entryViews,
 			Description: "Bring a journal up to date, in place: convert the old single-file layout to the current one, and give an id to every record written before records had ids. Does nothing to a journal that is already current.",
-			InputSchema: obj(map[string]any{})}, "", toolUpgrade},
+			Input:       schema.None()}, toolUpgrade},
 	}
 }
 
@@ -485,42 +464,42 @@ type placeArgs struct {
 	Parent     string `json:"parent"`
 }
 
-func (p *Plugin) placed(spec store.AddSpec, a placeArgs) (store.AddSpec, error) {
+func (j *Journal) placed(spec store.AddSpec, a placeArgs) (store.AddSpec, error) {
 	var err error
 	spec.Scope, spec.Collection, spec.Parent = model.Scope(a.Scope), a.Collection, a.Parent
-	if spec.Date, err = p.resolveDate(a.Date, ""); err != nil {
+	if spec.Date, err = j.resolveDate(a.Date, ""); err != nil {
 		return spec, err
 	}
-	if spec.Month, err = p.resolveMonth(a.Month, ""); err != nil {
+	if spec.Month, err = j.resolveMonth(a.Month, ""); err != nil {
 		return spec, err
 	}
 	return spec, nil
 }
 
-func (p *Plugin) added(spec store.AddSpec) (*CallResult, error) {
-	e, err := p.Store.Add(spec)
+func (j *Journal) added(spec store.AddSpec) (*plugin.Result, error) {
+	e, err := j.Store.Add(spec)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Added:\n" + p.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
+	return &plugin.Result{Content: "Added:\n" + j.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
 }
 
-func toolLog(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolLog(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Text string `json:"text"`
 		placeArgs
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	spec, err := p.placed(store.ParseRapid(a.Text), a.placeArgs)
+	spec, err := j.placed(store.ParseRapid(a.Text), a.placeArgs)
 	if err != nil {
 		return nil, err
 	}
-	return p.added(spec)
+	return j.added(spec)
 }
 
-func toolAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolAdd(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Text       string   `json:"text"`
 		Type       string   `json:"type"`
@@ -530,39 +509,39 @@ func toolAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		Tags       []string `json:"tags"`
 		placeArgs
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	spec := store.AddSpec{Type: model.EntryType(a.Type), Text: a.Text, Time: a.Time, Signifiers: a.Signifiers, Tags: a.Tags}
 	if a.Priority {
 		spec.Signifiers = append([]string{model.SigPriority}, spec.Signifiers...)
 	}
-	spec, err := p.placed(spec, a.placeArgs)
+	spec, err := j.placed(spec, a.placeArgs)
 	if err != nil {
 		return nil, err
 	}
-	return p.added(spec)
+	return j.added(spec)
 }
 
 // entryTool is a tool that takes an id and changes that one entry.
 func entryTool(verb string, op func(*store.Store, string) (*model.Entry, error)) handler {
-	return func(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+	return func(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 		var a struct{ ID string }
-		if err := decode(raw, &a); err != nil {
+		if err := c.Decode(&a); err != nil {
 			return nil, err
 		}
 		if err := required("id", a.ID); err != nil {
 			return nil, err
 		}
-		e, err := op(p.Store, a.ID)
+		e, err := op(j.Store, a.ID)
 		if err != nil {
 			return nil, err
 		}
-		return &CallResult{Content: verb + ":\n" + p.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
+		return &plugin.Result{Content: verb + ":\n" + j.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
 	}
 }
 
-func toolEdit(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolEdit(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		ID   string    `json:"id"`
 		Text *string   `json:"text"`
@@ -570,7 +549,7 @@ func toolEdit(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		Type *string   `json:"type"`
 		Tags *[]string `json:"tags"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	spec := store.EditSpec{Text: a.Text, Time: a.Time, Tags: a.Tags}
@@ -578,46 +557,46 @@ func toolEdit(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		t := model.EntryType(*a.Type)
 		spec.Type = &t
 	}
-	e, err := p.Store.Edit(a.ID, spec)
+	e, err := j.Store.Edit(a.ID, spec)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Edited:\n" + p.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
+	return &plugin.Result{Content: "Edited:\n" + j.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
 }
 
-func toolSignify(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolSignify(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		ID        string `json:"id"`
 		Signifier string `json:"signifier"`
 		On        *bool  `json:"on"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	e, err := p.Store.Signify(a.ID, a.Signifier, a.On)
+	e, err := j.Store.Signify(a.ID, a.Signifier, a.On)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Marked:\n" + p.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
+	return &plugin.Result{Content: "Marked:\n" + j.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
 }
 
 // moved reports an entry that left a copy behind.
-func (p *Plugin) moved(verb string, orig, copy *model.Entry, err error) (*CallResult, error) {
+func (j *Journal) moved(verb string, orig, copy *model.Entry, err error) (*plugin.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	content := fmt.Sprintf("%s:\n%s\nNow:\n%s", verb, p.entryLine(*orig, true), p.entryLine(*copy, true))
-	return &CallResult{Content: content, Data: map[string]any{"original": orig, "entry": copy}, Changed: changedBy(orig, copy)}, nil
+	content := fmt.Sprintf("%s:\n%s\nNow:\n%s", verb, j.entryLine(*orig, true), j.entryLine(*copy, true))
+	return &plugin.Result{Content: content, Data: map[string]any{"original": orig, "entry": copy}, Changed: changedBy(orig, copy)}, nil
 }
 
-func toolMigrate(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolMigrate(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		ID         string `json:"id"`
 		To         string `json:"to"`
 		Collection string `json:"collection"`
 		Rewrite    string `json:"rewrite"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	spec := store.MigrateSpec{Collection: a.Collection, Rewrite: a.Rewrite}
@@ -625,74 +604,74 @@ func toolMigrate(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	switch {
 	case a.Collection != "":
 		if to != "" {
-			return nil, argErr("give either to or collection, not both")
+			return nil, plugin.Refuse("give either to or collection, not both")
 		}
 	case to == "month":
-		spec.ToMonth = p.Store.ThisMonth()
+		spec.ToMonth = j.Store.ThisMonth()
 	case len(to) == 7 || to == "this" || to == "next":
-		m, err := p.resolveMonth(to, "")
+		m, err := j.resolveMonth(to, "")
 		if err != nil {
 			return nil, err
 		}
 		spec.ToMonth = m
 	default:
-		d, err := p.resolveDate(to, p.now().AddDate(0, 0, 1).Format("2006-01-02"))
+		d, err := j.resolveDate(to, j.now().AddDate(0, 0, 1).Format("2006-01-02"))
 		if err != nil {
 			return nil, err
 		}
 		spec.ToDate = d
 	}
-	orig, copy, err := p.Store.Migrate(a.ID, spec)
-	return p.moved("Migrated", orig, copy, err)
+	orig, copy, err := j.Store.Migrate(a.ID, spec)
+	return j.moved("Migrated", orig, copy, err)
 }
 
-func toolSchedule(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolSchedule(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ ID, Month, Date string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if err := required("id", a.ID); err != nil {
 		return nil, err
 	}
-	e, err := p.Store.Get(a.ID)
+	e, err := j.Store.Get(a.ID)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(a.Month) == "+1" {
 		// One month after the entry's own target, or after this month.
-		base := p.Store.ThisMonth()
+		base := j.Store.ThisMonth()
 		if e.Scope == model.ScopeFuture && e.Month != "" {
 			base = e.Month
 		}
 		t, err := time.Parse("2006-01", base)
 		if err != nil {
-			return nil, argErr("month %q cannot be pushed", base)
+			return nil, plugin.Refuse("month %q cannot be pushed", base)
 		}
 		a.Month, a.Date = t.AddDate(0, 1, 0).Format("2006-01"), ""
 	}
-	month, err := p.resolveMonth(a.Month, "")
+	month, err := j.resolveMonth(a.Month, "")
 	if err != nil {
 		return nil, err
 	}
-	date, err := p.resolveDate(a.Date, "")
+	date, err := j.resolveDate(a.Date, "")
 	if err != nil {
 		return nil, err
 	}
 	if e.Scope == model.ScopeFuture {
 		// Already in the future log: only its target moves.
-		got, err := p.Store.Reschedule(a.ID, month, date)
+		got, err := j.Store.Reschedule(a.ID, month, date)
 		if err != nil {
 			return nil, err
 		}
-		return &CallResult{Content: "Rescheduled:\n" + p.entryLine(*got, true), Data: map[string]any{"entry": got}, Changed: changedBy(got)}, nil
+		return &plugin.Result{Content: "Rescheduled:\n" + j.entryLine(*got, true), Data: map[string]any{"entry": got}, Changed: changedBy(got)}, nil
 	}
-	orig, copy, err := p.Store.Schedule(a.ID, month, date)
-	return p.moved("Scheduled", orig, copy, err)
+	orig, copy, err := j.Store.Schedule(a.ID, month, date)
+	return j.moved("Scheduled", orig, copy, err)
 }
 
-func toolReflect(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolReflect(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Text, Date, Month string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if err := required("text", a.Text); err != nil {
@@ -700,31 +679,31 @@ func toolReflect(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	}
 	spec := store.Reflection(a.Text)
 	if a.Month != "" {
-		m, err := p.resolveMonth(a.Month, "")
+		m, err := j.resolveMonth(a.Month, "")
 		if err != nil {
 			return nil, err
 		}
 		spec.Scope, spec.Month = model.ScopeMonth, m
 	} else {
-		d, err := p.resolveDate(a.Date, p.today())
+		d, err := j.resolveDate(a.Date, j.today())
 		if err != nil {
 			return nil, err
 		}
 		spec.Date = d
 	}
-	e, err := p.Store.Add(spec)
+	e, err := j.Store.Add(spec)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Reflection saved:\n" + p.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
+	return &plugin.Result{Content: "Reflection saved:\n" + j.entryLine(*e, true), Data: e, Changed: changedBy(e)}, nil
 }
 
-func toolPull(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolPull(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ ID, To string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	e, err := p.Store.Get(a.ID)
+	e, err := j.Store.Get(a.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -736,13 +715,13 @@ func toolPull(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	case "month":
 		toMonth = true
 	default:
-		return nil, argErr("to must be today or month")
+		return nil, plugin.Refuse("to must be today or month")
 	}
-	orig, copy, err := p.Store.Pull(a.ID, toMonth)
-	return p.moved("Pulled", orig, copy, err)
+	orig, copy, err := j.Store.Pull(a.ID, toMonth)
+	return j.moved("Pulled", orig, copy, err)
 }
 
-func toolFutureAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolFutureAdd(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Text     string   `json:"text"`
 		Month    string   `json:"month"`
@@ -750,7 +729,7 @@ func toolFutureAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		Priority bool     `json:"priority"`
 		Tags     []string `json:"tags"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	spec := store.ParseRapid(a.Text)
@@ -758,14 +737,14 @@ func toolFutureAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if a.Priority {
 		spec.Signifiers = append(spec.Signifiers, model.SigPriority)
 	}
-	spec, err := p.placed(spec, placeArgs{Scope: "future", Date: a.Date, Month: a.Month})
+	spec, err := j.placed(spec, placeArgs{Scope: "future", Date: a.Date, Month: a.Month})
 	if err != nil {
 		return nil, err
 	}
-	return p.added(spec)
+	return j.added(spec)
 }
 
-func toolMonthlySet(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolMonthlySet(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Month      string   `json:"month"`
 		Theme      string   `json:"theme"`
@@ -773,15 +752,15 @@ func toolMonthlySet(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		Focus      string   `json:"focus"`
 		Reflection string   `json:"reflection"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	month, err := p.resolveMonth(a.Month, p.Store.ThisMonth())
+	month, err := j.resolveMonth(a.Month, j.Store.ThisMonth())
 	if err != nil {
 		return nil, err
 	}
 	if a.Theme == "" && a.Goals == nil && a.Focus == "" && a.Reflection == "" {
-		return nil, argErr("give at least one of theme, goals, focus or reflection")
+		return nil, plugin.Refuse("give at least one of theme, goals, focus or reflection")
 	}
 	goals := a.Goals
 	if goals != nil {
@@ -792,36 +771,36 @@ func toolMonthlySet(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 			}
 		}
 	}
-	ml, err := p.Store.SetMonth(month, a.Theme, a.Focus, a.Reflection, goals)
+	ml, err := j.Store.SetMonth(month, a.Theme, a.Focus, a.Reflection, goals)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: monthMarkdown(*ml), Data: ml}, nil
+	return &plugin.Result{Content: monthMarkdown(*ml), Data: ml}, nil
 }
 
-func (p *Plugin) reviewKey(kind, date, month string) (string, error) {
+func (j *Journal) reviewKey(kind, date, month string) (string, error) {
 	if kind == model.ReviewMonth {
-		return p.resolveMonth(month, p.Store.ThisMonth())
+		return j.resolveMonth(month, j.Store.ThisMonth())
 	}
-	return p.resolveDate(date, p.today())
+	return j.resolveDate(date, j.today())
 }
 
-func toolReviewClose(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolReviewClose(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Kind, Date, Month, Reflection string
 		Force                         bool
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if a.Kind == "" {
 		a.Kind = model.ReviewDay
 	}
-	key, err := p.reviewKey(a.Kind, a.Date, a.Month)
+	key, err := j.reviewKey(a.Kind, a.Date, a.Month)
 	if err != nil {
 		return nil, err
 	}
-	r, err := p.Store.CloseReview(a.Kind, key, a.Reflection, a.Force)
+	r, err := j.Store.CloseReview(a.Kind, key, a.Reflection, a.Force)
 	if err != nil {
 		return nil, err
 	}
@@ -832,42 +811,42 @@ func toolReviewClose(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if r.Forced {
 		content += " Some tasks were left undecided."
 	}
-	return &CallResult{Content: content, Data: r}, nil
+	return &plugin.Result{Content: content, Data: r}, nil
 }
 
-func toolCollectionCreate(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolCollectionCreate(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Name, Kind, Description, Line string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if a.Line != "" {
 		if a.Name != "" || a.Kind != "" {
-			return nil, argErr("give line, or name and kind, not both")
+			return nil, plugin.Refuse("give line, or name and kind, not both")
 		}
 		a.Name, a.Kind = store.ParseCollectionLine(a.Line)
 	}
 	if strings.TrimSpace(a.Name) == "" {
-		return nil, argErr("name is required")
+		return nil, plugin.Refuse("name is required")
 	}
-	meta, err := p.Store.CreateCollection(a.Name, a.Kind, a.Description)
+	meta, err := j.Store.CreateCollection(a.Name, a.Kind, a.Description)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: fmt.Sprintf("Created the %s collection **%s**.", meta.Kind, meta.Name), Data: meta}, nil
+	return &plugin.Result{Content: fmt.Sprintf("Created the %s collection **%s**.", meta.Kind, meta.Name), Data: meta}, nil
 }
 
-func toolCollectionAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolCollectionAdd(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Name  string         `json:"name"`
 		Entry map[string]any `json:"entry"`
 		Line  string         `json:"line"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if a.Line != "" {
 		if len(a.Entry) > 0 {
-			return nil, argErr("give entry or line, not both")
+			return nil, plugin.Refuse("give entry or line, not both")
 		}
 		rec, err := store.ParseRecordLine(a.Line)
 		if err != nil {
@@ -876,23 +855,23 @@ func toolCollectionAdd(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		a.Entry = rec
 	}
 	if len(a.Entry) == 0 {
-		return nil, argErr("entry must be a non-empty object")
+		return nil, plugin.Refuse("entry must be a non-empty object")
 	}
-	rec, err := p.Store.AddRecord(a.Name, a.Entry)
+	rec, err := j.Store.AddRecord(a.Name, a.Entry)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Added to " + a.Name + ".", Data: rec}, nil
+	return &plugin.Result{Content: "Added to " + a.Name + ".", Data: rec}, nil
 }
 
-func toolRecordEdit(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolRecordEdit(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Name  string         `json:"name"`
 		ID    string         `json:"id"`
 		Entry map[string]any `json:"entry"`
 		Line  string         `json:"line"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if err := required("id", a.ID); err != nil {
@@ -902,72 +881,72 @@ func toolRecordEdit(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	var err error
 	switch {
 	case a.Line != "" && len(a.Entry) > 0:
-		return nil, argErr("give entry or line, not both")
+		return nil, plugin.Refuse("give entry or line, not both")
 	case a.Line != "":
-		rec, err = p.Store.EditRecordLine(a.Name, a.ID, a.Line)
+		rec, err = j.Store.EditRecordLine(a.Name, a.ID, a.Line)
 	case len(a.Entry) > 0:
-		rec, err = p.Store.EditRecord(a.Name, a.ID, a.Entry)
+		rec, err = j.Store.EditRecord(a.Name, a.ID, a.Entry)
 	default:
-		return nil, argErr("entry must be a non-empty object")
+		return nil, plugin.Refuse("entry must be a non-empty object")
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Edited the record in " + a.Name + ".", Data: rec}, nil
+	return &plugin.Result{Content: "Edited the record in " + a.Name + ".", Data: rec}, nil
 }
 
-func toolRecordRemove(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolRecordRemove(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Name, ID string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if err := required("id", a.ID); err != nil {
 		return nil, err
 	}
-	rec, err := p.Store.RemoveRecord(a.Name, a.ID)
+	rec, err := j.Store.RemoveRecord(a.Name, a.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Removed the record from " + a.Name + ". The journal's git history still has it.", Data: rec}, nil
+	return &plugin.Result{Content: "Removed the record from " + a.Name + ". The journal's git history still has it.", Data: rec}, nil
 }
 
-func toolCollectionRename(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolCollectionRename(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Name, To string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	meta, err := p.Store.RenameCollection(a.Name, a.To)
+	meta, err := j.Store.RenameCollection(a.Name, a.To)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: fmt.Sprintf("Renamed to **%s**.", meta.Name), Data: meta}, nil
+	return &plugin.Result{Content: fmt.Sprintf("Renamed to **%s**.", meta.Name), Data: meta}, nil
 }
 
-func toolCollectionDescribe(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolCollectionDescribe(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Name, Description string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	meta, err := p.Store.DescribeCollection(a.Name, a.Description)
+	meta, err := j.Store.DescribeCollection(a.Name, a.Description)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: fmt.Sprintf("Described **%s**.", meta.Name), Data: meta}, nil
+	return &plugin.Result{Content: fmt.Sprintf("Described **%s**.", meta.Name), Data: meta}, nil
 }
 
-func toolCollectionDelete(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolCollectionDelete(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Name string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	meta, err := p.Store.DeleteCollection(a.Name)
+	meta, err := j.Store.DeleteCollection(a.Name)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: fmt.Sprintf("Deleted the %s collection **%s**. The journal's git history still has it.", meta.Kind, meta.Name), Data: meta}, nil
+	return &plugin.Result{Content: fmt.Sprintf("Deleted the %s collection **%s**. The journal's git history still has it.", meta.Kind, meta.Name), Data: meta}, nil
 }
 
-func toolCollectionConvert(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolCollectionConvert(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Name       string `json:"name"`
 		To         string `json:"to"`
@@ -975,13 +954,13 @@ func toolCollectionConvert(p *Plugin, raw json.RawMessage) (*CallResult, error) 
 		NameField  string `json:"name_field"`
 		DatesField string `json:"dates_field"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if a.To != "" && a.To != model.KindTracker {
-		return nil, argErr("to must be tracker")
+		return nil, plugin.Refuse("to must be tracker")
 	}
-	plan, err := p.Store.ConvertToTrackers(a.Name, store.ConvertOptions{NameField: a.NameField, DatesField: a.DatesField, DryRun: a.DryRun})
+	plan, err := j.Store.ConvertToTrackers(a.Name, store.ConvertOptions{NameField: a.NameField, DatesField: a.DatesField, DryRun: a.DryRun})
 	if err != nil {
 		return nil, err
 	}
@@ -1020,27 +999,27 @@ func toolCollectionConvert(p *Plugin, raw json.RawMessage) (*CallResult, error) 
 		}
 		b.WriteString("\n")
 	}
-	res := &CallResult{Content: b.String(), Data: plan}
+	res := &plugin.Result{Content: b.String(), Data: plan}
 	if a.DryRun || !plan.Changed {
 		res.Changed = []string{}
 	}
 	return res, nil
 }
 
-func toolTrack(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolTrack(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Tracker string `json:"tracker"`
 		Date    string `json:"date"`
 		On      *bool  `json:"on"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	date, err := p.resolveDate(a.Date, p.today())
+	date, err := j.resolveDate(a.Date, j.today())
 	if err != nil {
 		return nil, err
 	}
-	on, err := p.Store.Track(a.Tracker, date, a.On)
+	on, err := j.Store.Track(a.Tracker, date, a.On)
 	if err != nil {
 		return nil, err
 	}
@@ -1048,37 +1027,37 @@ func toolTrack(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if on {
 		state = "filled"
 	}
-	return &CallResult{Content: fmt.Sprintf("%s %s: %s.", a.Tracker, date, state),
+	return &plugin.Result{Content: fmt.Sprintf("%s %s: %s.", a.Tracker, date, state),
 		Data: map[string]any{"tracker": a.Tracker, "date": date, "on": on}}, nil
 }
 
-func toolExport(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolExport(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Target string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	target := a.Target
 	if target == "" {
-		cfg, err := p.Store.LoadConfig()
+		cfg, err := j.Store.LoadConfig()
 		if err != nil {
 			return nil, err
 		}
 		target = cfg.ObsidianExportPath
 	}
 	if target == "" {
-		return nil, argErr("no export target: set obsidian_export_path in the bujo config or give target")
+		return nil, plugin.Refuse("no export target: set obsidian_export_path in the bujo config or give target")
 	}
-	if err := export.New(p.Store, target).ExportAll(); err != nil {
+	if err := export.New(j.Store, target).ExportAll(); err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: "Exported to " + target + ".", Data: map[string]any{"target": target}}, nil
+	return &plugin.Result{Content: "Exported to " + target + ".", Data: map[string]any{"target": target}}, nil
 }
 
-func toolUpgrade(p *Plugin, raw json.RawMessage) (*CallResult, error) {
-	if err := decode(raw, &struct{}{}); err != nil {
+func toolUpgrade(j *Journal, c *plugin.Call) (*plugin.Result, error) {
+	if err := c.Decode(&struct{}{}); err != nil {
 		return nil, err
 	}
-	rep, err := p.Store.Upgrade()
+	rep, err := j.Store.Upgrade()
 	if err != nil {
 		return nil, err
 	}
@@ -1096,20 +1075,20 @@ func toolUpgrade(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		} else if rep.RecordIDs > 0 {
 			changed = recordViews
 		}
-		return &CallResult{Content: "This journal is already in the current layout." + tidied, Data: rep, Changed: changed}, nil
+		return &plugin.Result{Content: "This journal is already in the current layout." + tidied, Data: rep, Changed: changed}, nil
 	}
 	content := fmt.Sprintf("Upgraded: %d entries in %d months (%d migrated copies written out), %d future items, %d collections.",
 		rep.Entries, rep.Months, rep.Copies, rep.Future, rep.Collections) + tidied
-	return &CallResult{Content: content, Data: rep}, nil
+	return &plugin.Result{Content: content, Data: rep}, nil
 }
 
 // ─── Handlers: reading ──────────────────────────────────────────────────────
 
-func toolList(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolList(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Scope, Date, From, To, Month, Collection, Status, Type, Tag string
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	f := store.Filter{Scope: model.Scope(a.Scope), Collection: a.Collection,
@@ -1121,49 +1100,49 @@ func toolList(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	var err error
 	switch f.Scope {
 	case "", model.ScopeDay:
-		if f.From, f.To, err = p.listRange(a.Date, a.From, a.To); err != nil {
+		if f.From, f.To, err = j.listRange(a.Date, a.From, a.To); err != nil {
 			return nil, err
 		}
 		if label = f.From; f.To != f.From {
 			label = f.From + " → " + f.To
 		}
 	case model.ScopeMonth:
-		if f.Month, err = p.resolveMonth(a.Month, p.Store.ThisMonth()); err != nil {
+		if f.Month, err = j.resolveMonth(a.Month, j.Store.ThisMonth()); err != nil {
 			return nil, err
 		}
 		label = f.Month + " task page"
 	case model.ScopeFuture:
-		if f.Month, err = p.resolveMonth(a.Month, ""); err != nil {
+		if f.Month, err = j.resolveMonth(a.Month, ""); err != nil {
 			return nil, err
 		}
 		label = "future log"
 	default:
 		label = a.Collection
 	}
-	entries, err := p.Store.List(f)
+	entries, err := j.Store.List(f)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: p.entriesMarkdown(label, entries, f.From != f.To), Data: entries}, nil
+	return &plugin.Result{Content: j.entriesMarkdown(label, entries, f.From != f.To), Data: entries}, nil
 }
 
-func (p *Plugin) listRange(date, from, to string) (string, string, error) {
+func (j *Journal) listRange(date, from, to string) (string, string, error) {
 	if from != "" || to != "" {
-		f, err := p.resolveDate(from, p.today())
+		f, err := j.resolveDate(from, j.today())
 		if err != nil {
 			return "", "", err
 		}
-		t, err := p.resolveDate(to, f)
+		t, err := j.resolveDate(to, f)
 		if err != nil {
 			return "", "", err
 		}
 		if t < f {
-			return "", "", argErr("to (%s) is before from (%s)", t, f)
+			return "", "", plugin.Refuse("to (%s) is before from (%s)", t, f)
 		}
 		return f, t, nil
 	}
 	if strings.EqualFold(date, "week") {
-		now := p.now()
+		now := j.now()
 		wd := int(now.Weekday())
 		if wd == 0 {
 			wd = 7
@@ -1171,13 +1150,13 @@ func (p *Plugin) listRange(date, from, to string) (string, string, error) {
 		mon := now.AddDate(0, 0, 1-wd)
 		return mon.Format("2006-01-02"), mon.AddDate(0, 0, 6).Format("2006-01-02"), nil
 	}
-	d, err := p.resolveDate(date, p.today())
+	d, err := j.resolveDate(date, j.today())
 	return d, d, err
 }
 
-func toolSearch(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolSearch(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Query, Scope string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if err := required("query", a.Query); err != nil {
@@ -1191,9 +1170,9 @@ func toolSearch(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		scope = model.ScopeDay
 	case "day", "month", "future", "collection":
 	default:
-		return nil, argErr("scope must be all, day, month, future or collection")
+		return nil, plugin.Refuse("scope must be all, day, month, future or collection")
 	}
-	found, err := p.Store.Search(a.Query, scope)
+	found, err := j.Store.Search(a.Query, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -1203,17 +1182,17 @@ func toolSearch(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		b.WriteString("_Nothing found._\n")
 	}
 	for _, e := range found {
-		b.WriteString(p.entryLine(e, true) + "\n")
+		b.WriteString(j.entryLine(e, true) + "\n")
 	}
-	return &CallResult{Content: b.String(), Data: found}, nil
+	return &plugin.Result{Content: b.String(), Data: found}, nil
 }
 
-func toolFutureList(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolFutureList(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Month, Status string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	month, err := p.resolveMonth(a.Month, "")
+	month, err := j.resolveMonth(a.Month, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1225,29 +1204,29 @@ func toolFutureList(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		f.Status = ""
 	case "open", "completed", "cancelled", "migrated":
 	default:
-		return nil, argErr("status must be open, completed, cancelled, migrated or all")
+		return nil, plugin.Refuse("status must be open, completed, cancelled, migrated or all")
 	}
-	items, err := p.Store.List(f)
+	items, err := j.Store.List(f)
 	if err != nil {
 		return nil, err
 	}
-	return &CallResult{Content: p.entriesMarkdown("future log", items, false), Data: items}, nil
+	return &plugin.Result{Content: j.entriesMarkdown("future log", items, false), Data: items}, nil
 }
 
-func toolMonthlyShow(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolMonthlyShow(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Month string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	month, err := p.resolveMonth(a.Month, p.Store.ThisMonth())
+	month, err := j.resolveMonth(a.Month, j.Store.ThisMonth())
 	if err != nil {
 		return nil, err
 	}
-	ml, err := p.Store.GetMonth(month)
+	ml, err := j.Store.GetMonth(month)
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := p.Store.List(store.Filter{Scope: model.ScopeMonth, Month: month})
+	tasks, err := j.Store.List(store.Filter{Scope: model.ScopeMonth, Month: month})
 	if err != nil {
 		return nil, err
 	}
@@ -1260,28 +1239,28 @@ func toolMonthlyShow(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	if len(tasks) > 0 {
 		b.WriteString("\n### Task page\n\n")
 		for _, e := range tasks {
-			b.WriteString(p.entryLine(e, false) + "\n")
+			b.WriteString(j.entryLine(e, false) + "\n")
 		}
 	}
-	return &CallResult{Content: b.String(), Data: map[string]any{"month": month, "log": ml, "tasks": tasks}}, nil
+	return &plugin.Result{Content: b.String(), Data: map[string]any{"month": month, "log": ml, "tasks": tasks}}, nil
 }
 
-func toolReviewStatus(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolReviewStatus(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Kind, Date, Month string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if a.Kind == "" {
 		a.Kind = model.ReviewDay
 	}
 	if a.Kind != model.ReviewDay && a.Kind != model.ReviewMonth {
-		return nil, argErr("kind must be day or month")
+		return nil, plugin.Refuse("kind must be day or month")
 	}
-	key, err := p.reviewKey(a.Kind, a.Date, a.Month)
+	key, err := j.reviewKey(a.Kind, a.Date, a.Month)
 	if err != nil {
 		return nil, err
 	}
-	st, err := p.Store.Review(a.Kind, key)
+	st, err := j.Store.Review(a.Kind, key)
 	if err != nil {
 		return nil, err
 	}
@@ -1295,18 +1274,18 @@ func toolReviewStatus(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		b.WriteString("_Nothing is undecided._\n")
 	}
 	for _, e := range st.Undecided {
-		b.WriteString(p.entryLine(e, a.Kind == model.ReviewMonth) + "\n")
+		b.WriteString(j.entryLine(e, a.Kind == model.ReviewMonth) + "\n")
 	}
-	return &CallResult{Content: b.String(), Data: st}, nil
+	return &plugin.Result{Content: b.String(), Data: st}, nil
 }
 
-func toolCollectionShow(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolCollectionShow(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Name string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
 	if a.Name == "" {
-		idx, err := p.Store.Collections()
+		idx, err := j.Store.Collections()
 		if err != nil {
 			return nil, err
 		}
@@ -1322,15 +1301,15 @@ func toolCollectionShow(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 			}
 			b.WriteString("\n")
 		}
-		return &CallResult{Content: b.String(), Data: idx.Collections}, nil
+		return &plugin.Result{Content: b.String(), Data: idx.Collections}, nil
 	}
-	meta, err := p.Store.Collection(a.Name)
+	meta, err := j.Store.Collection(a.Name)
 	if err != nil {
-		return nil, argErr("%v", err)
+		return nil, err
 	}
 	switch meta.Kind {
 	case model.KindTracker:
-		days, err := p.Store.TrackerDays(meta.Slug)
+		days, err := j.Store.TrackerDays(meta.Slug)
 		if err != nil {
 			return nil, err
 		}
@@ -1344,15 +1323,15 @@ func toolCollectionShow(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 			recent = recent[len(recent)-31:]
 		}
 		content := fmt.Sprintf("## %s (tracker, %d days marked)\n\n%s\n", meta.Name, len(list), strings.Join(recent, ", "))
-		return &CallResult{Content: content, Data: map[string]any{"collection": meta, "days": list}}, nil
+		return &plugin.Result{Content: content, Data: map[string]any{"collection": meta, "days": list}}, nil
 	case model.KindBullets:
-		entries, err := p.Store.List(store.Filter{Scope: model.ScopeCollection, Collection: meta.Name})
+		entries, err := j.Store.List(store.Filter{Scope: model.ScopeCollection, Collection: meta.Name})
 		if err != nil {
 			return nil, err
 		}
-		return &CallResult{Content: p.entriesMarkdown(meta.Name, entries, false), Data: map[string]any{"collection": meta, "entries": entries}}, nil
+		return &plugin.Result{Content: j.entriesMarkdown(meta.Name, entries, false), Data: map[string]any{"collection": meta, "entries": entries}}, nil
 	}
-	page, err := p.Store.CollectionPage(meta)
+	page, err := j.Store.CollectionPage(meta)
 	if err != nil {
 		return nil, err
 	}
@@ -1362,19 +1341,19 @@ func toolCollectionShow(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 	}
 	out, _ := json.MarshalIndent(records, "", "  ")
 	content := fmt.Sprintf("## %s (%d records)\n\n```json\n%s\n```\n", meta.Name, len(records), out)
-	return &CallResult{Content: content, Data: map[string]any{"collection": meta, "records": records}}, nil
+	return &plugin.Result{Content: content, Data: map[string]any{"collection": meta, "records": records}}, nil
 }
 
-func toolStats(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolStats(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ Month string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	month, err := p.resolveMonth(a.Month, p.Store.ThisMonth())
+	month, err := j.resolveMonth(a.Month, j.Store.ThisMonth())
 	if err != nil {
 		return nil, err
 	}
-	st, err := p.Store.MonthStats(month)
+	st, err := j.Store.MonthStats(month)
 	if err != nil {
 		return nil, err
 	}
@@ -1403,31 +1382,31 @@ func toolStats(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 			fmt.Fprintf(&b, "- %s: %s\n", m.label, strings.Join(parts, ", "))
 		}
 	}
-	return &CallResult{Content: b.String(), Data: st}, nil
+	return &plugin.Result{Content: b.String(), Data: st}, nil
 }
 
-func toolHistory(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolHistory(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct{ ID string }
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	copies, err := p.Store.Thread(a.ID)
+	copies, err := j.Store.Thread(a.ID)
 	if err != nil {
 		return nil, err
 	}
 	thread := copies[0].Thread
-	events, err := p.Store.Events(func(ev model.Event) bool { return ev.Thread == thread })
+	events, err := j.Store.Events(func(ev model.Event) bool { return ev.Thread == thread })
 	if err != nil {
 		return nil, err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "## History of %q (migrated %d×)\n\n", copies[len(copies)-1].Text, len(copies)-1)
 	for _, e := range copies {
-		b.WriteString(p.entryLine(e, true) + "\n")
+		b.WriteString(j.entryLine(e, true) + "\n")
 	}
 	if len(events) > 0 {
 		b.WriteString("\n### Changes\n\n")
-		loc := p.Store.Location()
+		loc := j.Store.Location()
 		for _, ev := range events {
 			fmt.Fprintf(&b, "- %s %s `%s`", ev.At.In(loc).Format("2006-01-02 15:04"), ev.Action, ev.ID)
 			if ev.FromStatus != "" && ev.FromStatus != ev.ToStatus {
@@ -1436,12 +1415,12 @@ func toolHistory(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 			b.WriteString(" (" + ev.Origin + ")\n")
 		}
 	}
-	return &CallResult{Content: b.String(), Data: map[string]any{"thread": thread, "entries": copies, "events": events}}, nil
+	return &plugin.Result{Content: b.String(), Data: map[string]any{"thread": thread, "entries": copies, "events": events}}, nil
 }
 
-func (p *Plugin) staleThresholds(days, migrations *int) (int, int) {
+func (j *Journal) staleThresholds(days, migrations *int) (int, int) {
 	d, m := 5, 3
-	if cfg, err := p.Store.LoadConfig(); err == nil {
+	if cfg, err := j.Store.LoadConfig(); err == nil {
 		if cfg.StaleThresholdDays > 0 {
 			d = cfg.StaleThresholdDays
 		}
@@ -1458,16 +1437,16 @@ func (p *Plugin) staleThresholds(days, migrations *int) (int, int) {
 	return d, m
 }
 
-func toolStale(p *Plugin, raw json.RawMessage) (*CallResult, error) {
+func toolStale(j *Journal, c *plugin.Call) (*plugin.Result, error) {
 	var a struct {
 		Days       *int `json:"days"`
 		Migrations *int `json:"migrations"`
 	}
-	if err := decode(raw, &a); err != nil {
+	if err := c.Decode(&a); err != nil {
 		return nil, err
 	}
-	d, m := p.staleThresholds(a.Days, a.Migrations)
-	tasks, err := p.Store.Stale(d, m)
+	d, m := j.staleThresholds(a.Days, a.Migrations)
+	tasks, err := j.Store.Stale(d, m)
 	if err != nil {
 		return nil, err
 	}
@@ -1477,9 +1456,9 @@ func toolStale(p *Plugin, raw json.RawMessage) (*CallResult, error) {
 		b.WriteString("_None. Nothing is being put off._\n")
 	}
 	for _, t := range tasks {
-		fmt.Fprintf(&b, "%s · first logged %s, open %d days\n", p.entryLine(t.Entry, true), t.First, t.DaysOpen)
+		fmt.Fprintf(&b, "%s · first logged %s, open %d days\n", j.entryLine(t.Entry, true), t.First, t.DaysOpen)
 	}
-	return &CallResult{Content: b.String(), Data: tasks}, nil
+	return &plugin.Result{Content: b.String(), Data: tasks}, nil
 }
 
 // ─── Rendering ──────────────────────────────────────────────────────────────
@@ -1528,7 +1507,7 @@ func where(e model.Entry) string {
 
 // entryLine renders one entry as a Markdown list item; the id is always
 // shown so the model can refer back to it.
-func (p *Plugin) entryLine(e model.Entry, withPage bool) string {
+func (j *Journal) entryLine(e model.Entry, withPage bool) string {
 	var b strings.Builder
 	b.WriteString("- " + Bullet(e) + " ")
 	for _, s := range e.Signifiers {
@@ -1541,7 +1520,7 @@ func (p *Plugin) entryLine(e model.Entry, withPage bool) string {
 	if len(e.Tags) > 0 {
 		b.WriteString(" #" + strings.Join(e.Tags, " #"))
 	}
-	if n := p.Store.Hops(e); n > 0 {
+	if n := j.Store.Hops(e); n > 0 {
 		fmt.Fprintf(&b, " (migrated %d×)", n)
 	}
 	b.WriteString(" `" + e.ID + "`")
@@ -1551,7 +1530,7 @@ func (p *Plugin) entryLine(e model.Entry, withPage bool) string {
 	return b.String()
 }
 
-func (p *Plugin) entriesMarkdown(label string, es []model.Entry, multiDay bool) string {
+func (j *Journal) entriesMarkdown(label string, es []model.Entry, multiDay bool) string {
 	var b strings.Builder
 	b.WriteString("## BuJo · " + label + "\n\n")
 	if len(es) == 0 {
@@ -1570,7 +1549,7 @@ func (p *Plugin) entriesMarkdown(label string, es []model.Entry, multiDay bool) 
 			d = pd + 1
 		}
 		depth[e.ID] = d
-		b.WriteString(strings.Repeat("  ", d) + p.entryLine(e, e.Scope == model.ScopeFuture) + "\n")
+		b.WriteString(strings.Repeat("  ", d) + j.entryLine(e, e.Scope == model.ScopeFuture) + "\n")
 	}
 	return b.String()
 }
@@ -1595,10 +1574,4 @@ func monthMarkdown(m model.MonthlyLog) string {
 		b.WriteString("**Reflection:** " + m.Reflection + "\n")
 	}
 	return b.String()
-}
-
-// IsArgError reports whether err is a caller's mistake in a tool's arguments.
-func IsArgError(err error) bool {
-	var a errArgs
-	return errors.As(err, &a)
 }

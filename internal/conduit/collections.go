@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/scene"
 	"github.com/jefflaplante/bujo/internal/model"
 	"github.com/jefflaplante/bujo/internal/store"
 )
@@ -56,9 +57,7 @@ func (v *viewer) collections() (string, map[string]any, error) {
 			detail += "- " + mdEscape(c.Description) + "\n"
 		}
 		row["detail"] = detail + "\n_Its contents open in a sheet on a newer Aegis and Conduit, or ask for the collection by name._"
-		if v.sheets {
-			row["sheet"] = map[string]any{"view": sheetViewName, "args": map[string]any{"name": c.Slug}}
-		}
+		row["sheet"] = scene.Sheet(sheetViewName, map[string]any{"name": c.Slug})
 		rows = append(rows, row)
 	}
 	index["items"] = rows
@@ -114,23 +113,23 @@ func argText(args map[string]any, key string) string {
 func (v *viewer) collection() (string, map[string]any, error) {
 	name := argText(v.args, "name")
 	if name == "" {
-		return "Collection", text("Open a collection from its row on the Collections tile.", "caption"), nil
+		return "Collection", scene.Text("Open a collection from its row on the Collections tile.", "caption"), nil
 	}
 	meta, err := v.s.Collection(name)
 	if err != nil {
 		// Deleted while its sheet was open, or a row from before a delete.
-		return "Collection", text("This collection is no longer in the journal. If it was deleted, the journal's git history still has it.", "caption"), nil
+		return "Collection", scene.Text("This collection is no longer in the journal. If it was deleted, the journal's git history still has it.", "caption"), nil
 	}
 	c := *meta
 	page, _ := strconv.Atoi(argText(v.args, "page"))
 	if page < 1 {
 		page = 1
 	}
-	var kids []any
+	var kids []scene.Node
 	if c.Description != "" {
-		kids = append(kids, text(clip(c.Description, 300), "caption"))
+		kids = append(kids, scene.Text(clip(c.Description, 300), "caption"))
 	}
-	var body []any
+	var body []scene.Node
 	switch c.Kind {
 	case model.KindRecords:
 		body, err = v.recordsSheet(c, page)
@@ -142,8 +141,8 @@ func (v *viewer) collection() (string, map[string]any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	kids = append(append(kids, body...), label("This collection"), manageList(c))
-	return clip(c.Name, 100), stack(kids...), nil
+	kids = append(append(kids, body...), scene.Label("This collection"), manageList(c))
+	return clip(c.Name, 100), scene.VStack(8, kids...), nil
 }
 
 // pageOf cuts rows to one page and says where the page sits: "101–200 of
@@ -168,7 +167,7 @@ func pagesList(c model.CollectionMeta, page, pages int) map[string]any {
 		items = append(items, map[string]any{"id": fmt.Sprintf("page%d", n), "title": title, "icon": "more",
 			"meta":    fmt.Sprintf("page %d of %d", n, pages),
 			"leading": []string{}, "trailing": []string{}, "menu": []string{},
-			"sheet": map[string]any{"view": sheetViewName, "args": map[string]any{"name": c.Slug, "page": strconv.Itoa(n)}}})
+			"sheet": scene.Sheet(sheetViewName, map[string]any{"name": c.Slug, "page": strconv.Itoa(n)})})
 	}
 	if page > 1 {
 		add(page-1, "Newer")
@@ -179,7 +178,7 @@ func pagesList(c model.CollectionMeta, page, pages int) map[string]any {
 	return map[string]any{"type": "list", "id": "bujo-col-pages", "max_rows": 2, "items": items}
 }
 
-func (v *viewer) bulletsSheet(c model.CollectionMeta, page int) ([]any, error) {
+func (v *viewer) bulletsSheet(c model.CollectionMeta, page int) ([]scene.Node, error) {
 	es, err := v.s.List(store.Filter{Scope: model.ScopeCollection, Collection: c.Slug})
 	if err != nil {
 		return nil, err
@@ -194,7 +193,7 @@ func (v *viewer) bulletsSheet(c model.CollectionMeta, page int) ([]any, error) {
 	if where != "" {
 		head += " · " + where
 	}
-	out := []any{label(head), l.node()}
+	out := []scene.Node{scene.Label(head), l.node()}
 	if pages > 1 {
 		out = append(out, pagesList(c, min(page, pages), pages))
 	}
@@ -258,7 +257,7 @@ func editLine(fields map[string]any) string {
 	return line
 }
 
-func (v *viewer) recordsSheet(c model.CollectionMeta, page int) ([]any, error) {
+func (v *viewer) recordsSheet(c model.CollectionMeta, page int) ([]scene.Node, error) {
 	p, err := v.s.CollectionPage(&c)
 	if err != nil {
 		return nil, err
@@ -325,24 +324,24 @@ func (v *viewer) recordsSheet(c model.CollectionMeta, page int) ([]any, error) {
 	if where != "" {
 		head += " · " + where
 	}
-	out := []any{label(head), l}
+	out := []scene.Node{scene.Label(head), l}
 	if pages > 1 {
 		out = append(out, pagesList(c, min(page, pages), pages))
 	}
 	if noID > 0 {
-		out = append(out, text(noRecordIDNote, "caption"), button("record-ids", "Give them ids", "upgrade", nil))
+		out = append(out, scene.Text(noRecordIDNote, "caption"), scene.Button("record-ids", "Give them ids", "upgrade", nil))
 	}
 	return out, nil
 }
 
 // ─── A tracker ──────────────────────────────────────────────────────────────
 
-func (v *viewer) trackerSheet(c model.CollectionMeta) ([]any, error) {
+func (v *viewer) trackerSheet(c model.CollectionMeta) ([]scene.Node, error) {
 	marked, err := v.s.TrackerDays(c.Slug)
 	if err != nil {
 		return nil, err
 	}
-	out := []any{label(fmt.Sprintf("Last %d days · tap a day to fill it", trackerDays)), v.squares(c, marked)}
+	out := []scene.Node{scene.Label(fmt.Sprintf("Last %d days · tap a day to fill it", trackerDays)), v.squares(c, marked)}
 	byMonth := map[string][]string{}
 	for d := range marked {
 		if len(d) >= 10 {
@@ -374,7 +373,7 @@ func (v *viewer) trackerSheet(c model.CollectionMeta) ([]any, error) {
 	if len(months) > sheetMonths {
 		head += fmt.Sprintf(" · the last %d months", sheetMonths)
 	}
-	return append(out, label(head), map[string]any{"type": "list", "id": "bujo-trk-" + c.Slug, "max_rows": 50,
+	return append(out, scene.Label(head), map[string]any{"type": "list", "id": "bujo-trk-" + c.Slug, "max_rows": 50,
 		"empty": "Not marked yet", "items": items}), nil
 }
 
@@ -384,7 +383,7 @@ func (v *viewer) squares(c model.CollectionMeta, marked map[string]bool) map[str
 	for i := trackerDays - 1; i >= 0; i-- {
 		d := v.now.AddDate(0, 0, -i)
 		day := d.Format("2006-01-02")
-		sq := button("trk."+c.Slug+"."+day, d.Format("2"), "track",
+		sq := scene.Button("trk."+c.Slug+"."+day, d.Format("2"), "track",
 			map[string]any{"tracker": c.Name, "date": day, "on": !marked[day]})
 		sq["style"] = "square"
 		if marked[day] {

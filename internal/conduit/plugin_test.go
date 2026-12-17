@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
+	"github.com/jefflaplante/aegis-plugin-sdk/scene"
 	"github.com/jefflaplante/bujo/internal/model"
 	"github.com/jefflaplante/bujo/internal/store"
 )
@@ -22,7 +25,8 @@ var (
 const today, yesterday = "2026-12-15", "2026-12-14"
 
 type fixture struct {
-	p   *Plugin
+	j   *Journal
+	p   *plugin.Plugin
 	now time.Time
 	ids map[string]string // a short name → entry id
 }
@@ -44,12 +48,13 @@ func newFixture(t *testing.T) *fixture {
 	if err := s.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	f.p = &Plugin{Store: s, Version: "test"}
+	f.j = &Journal{Store: s, Version: "test", DirFlag: dir}
+	f.p = f.j.Plugin()
 	return f
 }
 
 // call runs a tool and requires it to succeed.
-func (f *fixture) call(t *testing.T, tool string, args map[string]any) *CallResult {
+func (f *fixture) call(t *testing.T, tool string, args map[string]any) *plugin.Result {
 	t.Helper()
 	res := f.try(t, tool, args)
 	if !res.OK {
@@ -58,13 +63,13 @@ func (f *fixture) call(t *testing.T, tool string, args map[string]any) *CallResu
 	return res
 }
 
-func (f *fixture) try(t *testing.T, tool string, args map[string]any) *CallResult {
+func (f *fixture) try(t *testing.T, tool string, args map[string]any) *plugin.Result {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.p.Call(tool, raw, CallContext{Origin: "tap", Principal: "owner"})
+	res, err := f.p.Call(tool, raw, protocol.CallContext{Origin: "tap", Principal: "owner"})
 	if err != nil {
 		t.Fatalf("%s: protocol failure: %v", tool, err)
 	}
@@ -73,7 +78,7 @@ func (f *fixture) try(t *testing.T, tool string, args map[string]any) *CallResul
 
 func (f *fixture) add(t *testing.T, name string, a store.AddSpec) string {
 	t.Helper()
-	e, err := f.p.Store.Add(a)
+	e, err := f.j.Store.Add(a)
 	if err != nil {
 		t.Fatalf("add %q: %v", a.Text, err)
 	}
@@ -244,7 +249,7 @@ func TestEveryTool(t *testing.T) {
 			t.Errorf("%s: result does not encode: %v", c.tool, err)
 		}
 	}
-	for _, d := range Tools() {
+	for _, d := range f.p.Manifest().Tools {
 		if !ran[d.Name] {
 			t.Errorf("tool %s is not covered by this test", d.Name)
 		}
@@ -260,15 +265,15 @@ func TestEveryTool(t *testing.T) {
 	if res := f.try(t, "complete", map[string]any{"id": id("plan"), "extra": 1}); res.OK {
 		t.Error("an unknown argument must be refused")
 	}
-	if _, err := f.p.Call("nonsense", nil, CallContext{}); err == nil {
-		t.Error("an unknown tool is a protocol failure")
+	if res, err := f.p.Call("nonsense", nil, protocol.CallContext{}); err != nil || res.OK {
+		t.Errorf("an unknown tool is a tool failure, got %+v %v", res, err)
 	}
 }
 
 func TestWritesNameTheViewsTheyChange(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
-	has := func(res *CallResult, views ...string) {
+	has := func(res *plugin.Result, views ...string) {
 		t.Helper()
 		for _, v := range views {
 			if !containsStr(res.Changed, v) {
@@ -291,17 +296,17 @@ func TestScheduleInTheFutureLogMovesTheTarget(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
 	f.call(t, "schedule", map[string]any{"id": f.ids["coast"], "month": "+1"})
-	e, _ := f.p.Store.Get(f.ids["coast"])
+	e, _ := f.j.Store.Get(f.ids["coast"])
 	if e.Month != "2027-02" || e.Status != model.StatusOpen || e.Scope != model.ScopeFuture {
 		t.Fatalf("pushed a month: %+v", e)
 	}
 	f.call(t, "schedule", map[string]any{"id": f.ids["knives"], "month": "+1"})
-	if e, _ := f.p.Store.Get(f.ids["knives"]); e.Month != "2027-01" {
+	if e, _ := f.j.Store.Get(f.ids["knives"]); e.Month != "2027-01" {
 		t.Fatalf("someday pushed lands next month, got %q", e.Month)
 	}
 	// A day task goes one month after this one, as a copy.
 	f.call(t, "schedule", map[string]any{"id": f.ids["paper"], "month": "+1"})
-	if e, _ := f.p.Store.Get(f.ids["paper"]); e.Status != model.StatusScheduled {
+	if e, _ := f.j.Store.Get(f.ids["paper"]); e.Status != model.StatusScheduled {
 		t.Fatalf("day task: %+v", e)
 	}
 }
@@ -314,7 +319,7 @@ func TestReflectDoesNotCloseTheDay(t *testing.T) {
 	if e.Type != model.TypeNote || !containsStr(e.Tags, "reflection") || e.Date != today {
 		t.Fatalf("reflection: %+v", e)
 	}
-	if r, _ := f.p.Store.Reviewed(model.ReviewDay, today); r != nil {
+	if r, _ := f.j.Store.Reviewed(model.ReviewDay, today); r != nil {
 		t.Fatal("reflect closed the day")
 	}
 	m := f.call(t, "reflect", map[string]any{"text": "A good month", "month": "this"}).Data.(*model.Entry)
@@ -328,7 +333,7 @@ func TestReflectDoesNotCloseTheDay(t *testing.T) {
 // scene draws a view and returns it as Conduit will read it: decoded JSON.
 func (f *fixture) scene(t *testing.T, name string) (string, map[string]any) {
 	t.Helper()
-	return f.sceneOf(t, ViewRequest{View: name, Supports: []string{SheetCapability}})
+	return f.sceneOf(t, protocol.ViewRequest{View: name, Supports: []string{protocol.CapSheet}})
 }
 
 // sheet opens the sheet a row names, as Conduit does for a tap on it.
@@ -339,7 +344,7 @@ func (f *fixture) sheet(t *testing.T, r map[string]any) (string, map[string]any)
 		t.Fatalf("row %v opens no sheet", r["id"])
 	}
 	args, _ := decl["args"].(map[string]any)
-	return f.sceneOf(t, ViewRequest{Protocol: 1, View: decl["view"].(string), Args: args, Supports: []string{SheetCapability}})
+	return f.sceneOf(t, protocol.ViewRequest{Protocol: 1, View: decl["view"].(string), Args: args, Supports: []string{protocol.CapSheet}})
 }
 
 // collectionSheet opens a collection's sheet by its slug.
@@ -349,10 +354,10 @@ func (f *fixture) collectionSheet(t *testing.T, slug string) (string, map[string
 	return f.sheet(t, row(t, findList(root, "bujo-collections"), slug))
 }
 
-func (f *fixture) sceneOf(t *testing.T, req ViewRequest) (string, map[string]any) {
+func (f *fixture) sceneOf(t *testing.T, req protocol.ViewRequest) (string, map[string]any) {
 	t.Helper()
 	name := req.View
-	res, err := f.p.Draw(req)
+	res, err := f.p.View(req)
 	if err != nil {
 		t.Fatalf("view %s: %v", name, err)
 	}
@@ -367,19 +372,29 @@ func (f *fixture) sceneOf(t *testing.T, req ViewRequest) (string, map[string]any
 	if err := json.Unmarshal(raw, &root); err != nil {
 		t.Fatal(err)
 	}
-	checkScene(t, name, root)
+	m := f.p.Manifest()
+	for _, problem := range scene.Check(root, &m) {
+		t.Errorf("view %s: %s", name, problem)
+	}
+	checkLists(t, name, root, "root")
 	return res.Title, root
 }
 
+// The rules Conduit's validator applies to a list that scene.Check does
+// not apply yet (the SDK's gap; see conduit internal/surface/list_node.go
+// and list_sheet.go): no property the gateway does not know on a list, a
+// row or an action; icons from the gateway's closed list; indent 0 to 2;
+// input_text of 1 to 500 characters; a ref on every row when an action
+// passes {{item.ref}}.
 var (
-	idRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$`)
-	refRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@=\-]{0,199}$`)
-	// The icons Conduit's list vocabulary knows after this work.
+	// listIcons is surface.ListIcons.
 	listIcons = map[string]bool{"archive": true, "trash": true, "clock": true, "bell": true, "flag": true,
 		"envelope": true, "envelope-open": true, "reply": true, "pin": true, "check": true, "star": true,
 		"folder": true, "mute": true, "eye": true, "more": true, "undo": true, "edit": true,
 		"bujo-task": true, "bujo-done": true, "bujo-migrated": true, "bujo-scheduled": true, "bujo-struck": true,
 		"bujo-event": true, "bujo-note": true, "bujo-priority": true, "bujo-inspiration": true, "bujo-explore": true}
+	// The properties of a list, a row and an action that bujo uses: each
+	// is one the gateway knows.
 	listKeys = map[string]bool{"type": true, "id": true, "empty": true, "max_rows": true, "items": true, "actions": true,
 		"leading": true, "trailing": true, "menu": true, "slider": true, "compose": true}
 	itemKeys = map[string]bool{"id": true, "ref": true, "title": true, "subtitle": true, "meta": true, "badge": true,
@@ -389,70 +404,19 @@ var (
 		"pending_icon": true, "plugin": true, "options": true, "input": true, "confirm": true}
 )
 
-// checkScene applies the rules Conduit's validator applies to a plugin
-// tile, so a view that would be refused there fails here.
-func checkScene(t *testing.T, view string, n map[string]any) {
+// checkLists applies those rules to every list under n.
+func checkLists(t *testing.T, view string, n map[string]any, path string) {
 	t.Helper()
-	tools := map[string]map[string]any{}
-	for _, d := range Tools() {
-		tools[d.Name], _ = d.InputSchema["properties"].(map[string]any)
+	if n["type"] == "list" {
+		checkList(t, view, path, n)
 	}
-	checkPlugin := func(path string, raw any, templates ...string) {
-		t.Helper()
-		call, _ := raw.(map[string]any)
-		tool, _ := call["tool"].(string)
-		props, ok := tools[tool]
-		if !ok {
-			t.Errorf("%s %s: calls %q, which is not a tool", view, path, tool)
-			return
-		}
-		args, _ := call["args"].(map[string]any)
-		for k, val := range args {
-			if _, ok := props[k]; !ok {
-				t.Errorf("%s %s: tool %s takes no argument %q", view, path, tool, k)
-			}
-			s, isStr := val.(string)
-			if !isStr {
-				continue
-			}
-			for _, m := range regexp.MustCompile(`\{\{[^}]*\}\}`).FindAllString(s, -1) {
-				if !containsStr(templates, m) {
-					t.Errorf("%s %s: template %s is not allowed here", view, path, m)
-				}
-			}
-		}
+	kids, _ := n["children"].([]any)
+	for i, k := range kids {
+		checkLists(t, view, k.(map[string]any), fmt.Sprintf("%s.children[%d]", path, i))
 	}
-	var walk func(n map[string]any, path string)
-	walk = func(n map[string]any, path string) {
-		typ, _ := n["type"].(string)
-		switch typ {
-		case "stack":
-		case "text", "markdown":
-			if s, _ := n["value"].(string); s == "" {
-				t.Errorf("%s %s: empty text", view, path)
-			}
-		case "action":
-			if id, _ := n["action_id"].(string); !idRe.MatchString(id) {
-				t.Errorf("%s %s: action_id %q", view, path, id)
-			}
-			if l, _ := n["label"].(string); l == "" {
-				t.Errorf("%s %s: no label", view, path)
-			}
-			checkPlugin(path, n["plugin"])
-		case "list":
-			checkList(t, view, path, n, checkPlugin)
-		default:
-			t.Errorf("%s %s: node type %q", view, path, typ)
-		}
-		kids, _ := n["children"].([]any)
-		for i, k := range kids {
-			walk(k.(map[string]any), fmt.Sprintf("%s.children[%d]", path, i))
-		}
-	}
-	walk(n, "root")
 }
 
-func checkList(t *testing.T, view, path string, n map[string]any, checkPlugin func(string, any, ...string)) {
+func checkList(t *testing.T, view, path string, n map[string]any) {
 	t.Helper()
 	bad := func(format string, a ...any) {
 		t.Helper()
@@ -463,18 +427,11 @@ func checkList(t *testing.T, view, path string, n map[string]any, checkPlugin fu
 			bad("unknown list property %q", k)
 		}
 	}
-	if id, _ := n["id"].(string); !idRe.MatchString(id) {
-		bad("list id %q", id)
-	}
-	declared := map[string]bool{}
+	usesRef := false
 	actions, _ := n["actions"].([]any)
 	for _, raw := range actions {
 		a := raw.(map[string]any)
 		id, _ := a["id"].(string)
-		if !idRe.MatchString(id) || declared[id] {
-			bad("action id %q", id)
-		}
-		declared[id] = true
 		for k := range a {
 			if !actionKeys[k] {
 				bad("action %s: unknown property %q", id, k)
@@ -483,95 +440,31 @@ func checkList(t *testing.T, view, path string, n map[string]any, checkPlugin fu
 		if icon, _ := a["icon"].(string); !listIcons[icon] {
 			bad("action %s: icon %q", id, icon)
 		}
-		if pi, ok := a["pending_icon"].(string); ok && (!listIcons[pi] || a["effect"] != "keep") {
-			bad("action %s: pending_icon %q needs effect keep", id, pi)
+		if pi, ok := a["pending_icon"].(string); ok && !listIcons[pi] {
+			bad("action %s: pending_icon %q", id, pi)
 		}
-		templates := []string{"{{item.ref}}", "{{item.id}}", "{{op_id}}"}
-		if _, ok := a["input"]; ok {
-			templates = append(templates, "{{input.text}}")
-		}
-		checkPlugin(path+".actions."+id, a["plugin"], templates...)
-		opts, _ := a["options"].([]any)
-		if len(opts) > 8 {
-			bad("action %s: %d options, at most 8", id, len(opts))
-		}
-		for _, o := range opts {
-			opt := o.(map[string]any)
-			if l, _ := opt["label"].(string); l == "" {
-				bad("action %s: option without a label", id)
+		call, _ := a["plugin"].(map[string]any)
+		args, _ := call["args"].(map[string]any)
+		for _, v := range args {
+			if s, _ := v.(string); strings.Contains(s, "{{item.ref}}") {
+				usesRef = true
 			}
-			call := a["plugin"].(map[string]any)
-			checkPlugin(path+".actions."+id+".options", map[string]any{"tool": call["tool"], "args": opt["args"]})
 		}
 	}
-	names := func(owner string, obj map[string]any, key string, max int) []string {
-		t.Helper()
-		raw, ok := obj[key].([]any)
-		if !ok {
-			return nil
-		}
-		if len(raw) > max {
-			bad("%s.%s has %d ids, at most %d", owner, key, len(raw), max)
-		}
-		var out []string
-		for _, x := range raw {
-			id, _ := x.(string)
-			if !declared[id] {
-				bad("%s.%s names %q, which is not declared", owner, key, id)
-			}
-			out = append(out, id)
-		}
-		return out
-	}
-	names("list", n, "leading", 3)
-	names("list", n, "trailing", 3)
-	listMenu := names("list", n, "menu", 8)
-	slider := names("list", n, "slider", 5)
-	if c, ok := n["compose"].(map[string]any); ok {
-		if p, _ := c["placeholder"].(string); p == "" {
-			bad("compose without a placeholder")
-		}
-		checkPlugin(path+".compose", c["plugin"], "{{input.text}}")
-	}
-	seen := map[string]bool{}
 	items, _ := n["items"].([]any)
 	for _, raw := range items {
 		it := raw.(map[string]any)
 		id, _ := it["id"].(string)
-		if !idRe.MatchString(id) || seen[id] {
-			bad("item id %q", id)
-		}
-		seen[id] = true
 		for k := range it {
 			if !itemKeys[k] {
 				bad("item %s: unknown property %q", id, k)
 			}
 		}
-		if title, _ := it["title"].(string); title == "" {
-			bad("item %s: no title", id)
-		}
 		if in, ok := it["input_text"].(string); ok && (in == "" || len([]rune(in)) > 500) {
 			bad("item %s: input_text of %d characters", id, len([]rune(in)))
 		}
-		if sh, ok := it["sheet"]; ok {
-			decl, _ := sh.(map[string]any)
-			isSheet := false
-			for _, v := range views() {
-				if v.Name == decl["view"] && v.Sheet {
-					isSheet = true
-				}
-			}
-			if !isSheet {
-				bad("item %s: sheet %v names no sheet view", id, sh)
-			}
-			for k, v := range decl["args"].(map[string]any) {
-				if _, ok := v.(string); !ok {
-					bad("item %s: sheet argument %s is not text", id, k)
-				}
-			}
-		}
-		if ref, ok := it["ref"].(string); len(actions) > 0 && (!ok || !refRe.MatchString(ref)) {
-			bad("item %s: ref %q", id, ref)
+		if _, ok := it["ref"]; !ok && usesRef {
+			bad("item %s: no ref, and an action uses {{item.ref}}", id)
 		}
 		if icon, ok := it["icon"].(string); ok && !listIcons[icon] {
 			bad("item %s: icon %q", id, icon)
@@ -585,21 +478,7 @@ func checkList(t *testing.T, view, path string, n map[string]any, checkPlugin fu
 		if ind, ok := it["indent"].(float64); ok && (ind < 0 || ind > 2) {
 			bad("item %s: indent %v", id, ind)
 		}
-		offered := append(names("item "+id, it, "leading", 3), names("item "+id, it, "trailing", 3)...)
-		if _, own := it["menu"]; own {
-			offered = append(offered, names("item "+id, it, "menu", 8)...)
-		} else {
-			offered = append(offered, listMenu...)
-		}
-		if tap, ok := it["tap"].(string); ok {
-			if !declared[tap] {
-				bad("item %s: tap %q is not declared", id, tap)
-			}
-			offered = append(offered, tap)
-		}
-		_ = offered
 	}
-	_ = slider
 }
 
 // find returns the first list with the given id under n.
@@ -647,7 +526,7 @@ func strList(v any) []string {
 
 // swipe runs a row's action as Conduit does: the action's plugin call with
 // the templates filled in, option args merged over it.
-func (f *fixture) swipe(t *testing.T, l map[string]any, item, action string, option int, input string) *CallResult {
+func (f *fixture) swipe(t *testing.T, l map[string]any, item, action string, option int, input string) *plugin.Result {
 	t.Helper()
 	r := row(t, l, item)
 	for _, raw := range l["actions"].([]any) {
@@ -678,21 +557,21 @@ func (f *fixture) swipe(t *testing.T, l map[string]any, item, action string, opt
 func TestEveryViewDraws(t *testing.T) {
 	f := newFixture(t)
 	// An empty journal draws too.
-	for _, v := range views() {
+	for _, v := range f.p.Views {
 		f.scene(t, v.Name)
 	}
 	f.seed(t)
 	for _, now := range []time.Time{morning, evening} {
 		f.now = now
-		for _, v := range views() {
+		for _, v := range f.p.Views {
 			title, _ := f.scene(t, v.Name)
 			if title == "" {
 				t.Errorf("view %s has no title", v.Name)
 			}
 		}
 	}
-	if _, err := f.p.View("nonsense"); err == nil {
-		t.Error("an unknown view is a protocol failure")
+	if res, err := f.p.View(protocol.ViewRequest{View: "nonsense"}); err != nil || res.OK {
+		t.Errorf("an unknown view is the view's failure, got %+v %v", res, err)
 	}
 }
 
@@ -795,7 +674,7 @@ func TestTodayView(t *testing.T) {
 	if moved := row(t, l, f.ids["paper"]); len(strList(moved["leading"])) != 0 || moved["tap"] != nil || len(strList(moved["menu"])) != 0 {
 		t.Errorf("a migrated row offers nothing: %v", moved)
 	}
-	copies, _ := f.p.Store.List(store.Filter{From: "2026-12-16", To: "2026-12-16"})
+	copies, _ := f.j.Store.List(store.Filter{From: "2026-12-16", To: "2026-12-16"})
 	if len(copies) != 2 || copies[1].Text != "Buy an E27 bulb and fit it" {
 		t.Errorf("tomorrow's page: %+v", copies)
 	}
@@ -1085,8 +964,8 @@ func TestTrackersCollectionsAndStaleViews(t *testing.T) {
 }
 
 func TestViewsNeedACurrentJournal(t *testing.T) {
-	p := &Plugin{Store: store.New(filepath.Join(t.TempDir(), "nothing"))}
-	res, err := p.View("today")
+	p := (&Journal{Store: store.New(filepath.Join(t.TempDir(), "nothing"))}).Plugin()
+	res, err := p.View(protocol.ViewRequest{View: "today"})
 	if err != nil || res.OK || !strings.Contains(res.Error, "bujo init") {
 		t.Fatalf("uninitialized: %+v %v", res, err)
 	}
@@ -1122,7 +1001,7 @@ func TestFutureViewDrawsOnlyOpenRows(t *testing.T) {
 		t.Errorf("someday after three were decided: %v", got)
 	}
 	for _, name := range []string{"knives", "done", "struck"} {
-		if _, err := f.p.Store.Get(f.ids[name]); err != nil {
+		if _, err := f.j.Store.Get(f.ids[name]); err != nil {
 			t.Errorf("%s is gone from the journal: %v", name, err)
 		}
 	}

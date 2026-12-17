@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	"github.com/jefflaplante/aegis-plugin-sdk/scene"
 	"github.com/jefflaplante/bujo/internal/model"
 	"github.com/jefflaplante/bujo/internal/store"
 )
@@ -15,75 +17,72 @@ import (
 // a swipe or a drag of a bullet is one `bujo conduit call` with no model
 // turn. A marked row stays on its page with its glyph, as on paper.
 
-func views() []View {
-	return []View{
-		{Name: "ritual", Title: "Reflection",
+// views are the journal's pages: eight tiles and the sheet a collection
+// opens in.
+func (j *Journal) views() []plugin.View {
+	draw := func(page func(*viewer) (string, scene.Node, error)) func(*plugin.ViewCall) (any, error) {
+		return func(vc *plugin.ViewCall) (any, error) {
+			v, err := j.viewer(vc)
+			if err != nil {
+				return nil, err
+			}
+			title, root, err := page(v)
+			if err != nil {
+				return nil, err
+			}
+			vc.Title = title
+			return root, nil
+		}
+	}
+	return []plugin.View{
+		{Name: "ritual", Title: "Reflection", Draw: draw((*viewer).ritual),
 			Description: "The daily reflection: in the morning what today is for, in the evening a mark for every open task and a line about the day."},
-		{Name: "today", Title: "Today",
+		{Name: "today", Title: "Today", Draw: draw((*viewer).today),
 			Description: "Today's log in the order it was written, with a line to log a new task, event or note."},
-		{Name: "month", Title: "This month",
+		{Name: "month", Title: "This month", Draw: draw((*viewer).month),
 			Description: "The monthly log: theme, the days with events, and the month's task page."},
-		{Name: "future", Title: "Future log",
+		{Name: "future", Title: "Future log", Draw: draw((*viewer).future),
 			Description: "The months ahead and someday: pull an item into this month, push it out or strike it."},
-		{Name: "migration", Title: "Monthly migration",
+		{Name: "migration", Title: "Monthly migration", Draw: draw((*viewer).migration),
 			Description: "Last month's tasks that still have no mark, one decision each. Empty once last month is settled."},
-		{Name: "trackers", Title: "Trackers",
+		{Name: "trackers", Title: "Trackers", Draw: draw((*viewer).trackers),
 			Description: "One row of squares per tracker for the last 15 days; tap a square to fill it."},
-		{Name: "collections", Title: "Collections",
+		{Name: "collections", Title: "Collections", Draw: draw((*viewer).collections),
 			Description: "The index of collections: each one's name, kind and size. A row opens the collection."},
-		{Name: "collection", Title: "Collection", Sheet: true,
+		{Name: "collection", Title: "Collection", Sheet: true, Draw: draw((*viewer).collection),
 			Description: "One collection, opened from its row in the index: its entries, records or marks, with a line to add to it."},
-		{Name: "stale", Title: "Stale tasks",
+		{Name: "stale", Title: "Stale tasks", Draw: draw((*viewer).stale),
 			Description: "Open tasks that keep being put off, to finish, move, rewrite or let go."},
 	}
 }
 
-// View draws the named view as a surface scene, as an older Conduit asks
-// for it: no arguments, the first vocabulary only.
-func (p *Plugin) View(name string) (*ViewResult, error) {
-	return p.Draw(ViewRequest{View: name})
-}
-
-// Draw draws the view a request names.
-func (p *Plugin) Draw(req ViewRequest) (*ViewResult, error) {
-	if !p.Store.IsInitialized() {
-		return &ViewResult{OK: false, Error: "bujo is not initialized: run `bujo init` first"}, nil
+// viewer starts one draw. A journal that is not there or not current is
+// the view's failure, with what to run.
+func (j *Journal) viewer(vc *plugin.ViewCall) (*viewer, error) {
+	if !j.Store.IsInitialized() {
+		return nil, plugin.Refuse("bujo is not initialized: run `bujo init` first")
 	}
-	if err := p.Store.Ready(); err != nil {
-		return &ViewResult{OK: false, Error: err.Error()}, nil
+	if err := j.Store.Ready(); err != nil {
+		return nil, err
 	}
-	draw := map[string]func(*viewer) (string, map[string]any, error){
-		"ritual": (*viewer).ritual, "today": (*viewer).today, "month": (*viewer).month,
-		"future": (*viewer).future, "migration": (*viewer).migration, "trackers": (*viewer).trackers,
-		"collections": (*viewer).collections, "collection": (*viewer).collection, "stale": (*viewer).stale,
-	}[req.View]
-	if draw == nil {
-		return nil, fmt.Errorf("unknown view %q", req.View)
-	}
-	v := &viewer{p: p, s: p.Store, now: p.now(), limit: 3, args: req.Args,
-		sheets: containsStr(req.Supports, SheetCapability)}
-	if cfg, err := p.Store.LoadConfig(); err == nil {
+	v := &viewer{j: j, s: j.Store, now: j.now(), limit: 3, args: vc.Args}
+	if cfg, err := j.Store.LoadConfig(); err == nil {
 		v.limit = cfg.RewriteLimit()
 		v.evening = cfg.Evening()
 	}
-	title, root, err := draw(v)
-	if err != nil {
-		return nil, err
-	}
-	return &ViewResult{OK: true, Title: title, Root: root}, nil
+	return v, nil
 }
 
-// viewer holds what one draw needs.
+// viewer holds what one draw needs. A view draws its scene in full: the
+// SDK takes out what opens a sheet for a gateway that opens none.
 type viewer struct {
-	p       *Plugin
+	j       *Journal
 	s       *store.Store
 	now     time.Time
 	limit   int    // migrations after which a task must be rewritten; 0 = never
 	evening string // HH:MM the evening reflection starts
-	// sheets is true when the gateway opens sheets, so rows may name one;
 	// args are this draw's own, when it is a sheet.
-	sheets bool
-	args   map[string]any
+	args map[string]any
 }
 
 func (v *viewer) day() string    { return v.now.Format("2006-01-02") }
@@ -167,11 +166,10 @@ func args(extra map[string]any) map[string]any {
 	return out
 }
 
-func act(id, label, icon, tone, pending, tool string, a map[string]any) map[string]any {
-	out := map[string]any{
-		"id": id, "label": label, "icon": icon, "tone": tone, "effect": "keep",
-		"plugin": map[string]any{"tool": tool, "args": a},
-	}
+// act is a row action whose row stays, marked, while it runs; pending is
+// the icon the row shows meanwhile, when not empty.
+func act(id, label, icon, tone, pending, tool string, a map[string]any) scene.Node {
+	out := scene.RowAction(id, label, icon, tone, "keep", tool, a)
 	if pending != "" {
 		out["pending_icon"] = pending
 	}
@@ -497,30 +495,9 @@ func (l *list) node() map[string]any {
 	return n
 }
 
-func composeLine(placeholder, tool string, a map[string]any) map[string]any {
+func composeLine(placeholder, tool string, a map[string]any) scene.Node {
 	// Conduit refuses a placeholder over 80 characters.
-	return map[string]any{"placeholder": clip(placeholder, 80), "plugin": map[string]any{"tool": tool, "args": a}}
-}
-
-// ─── Small nodes ────────────────────────────────────────────────────────────
-
-func text(value, style string) map[string]any {
-	return map[string]any{"type": "text", "value": value, "style": style}
-}
-
-func label(value string) map[string]any { return text(value, "label") }
-
-func stack(children ...any) map[string]any {
-	return map[string]any{"type": "stack", "axis": "v", "gap": 8, "children": children}
-}
-
-// button is an action node that calls one of this plugin's tools.
-func button(id, lbl, tool string, a map[string]any) map[string]any {
-	if a == nil {
-		a = map[string]any{}
-	}
-	return map[string]any{"type": "action", "action_id": id, "label": lbl,
-		"plugin": map[string]any{"tool": tool, "args": a}}
+	return scene.Compose(clip(placeholder, 80), tool, a)
 }
 
 // ─── Text ───────────────────────────────────────────────────────────────────
@@ -711,19 +688,19 @@ func (v *viewer) ritual() (string, map[string]any, error) {
 		if open > 0 {
 			line += fmt.Sprintf(" · %d left open", open)
 		}
-		return "Reflection", text(line, "caption"), nil
+		return "Reflection", scene.Text(line, "caption"), nil
 	case isEvening:
 		return v.eveningScene(es, open)
 	case set == nil:
 		return v.morningScene(es)
 	}
 	line := fmt.Sprintf("Day is set · %d open · %d done. The evening reflection starts at %s.", open, done, v.evening)
-	return "Reflection", text(line, "caption"), nil
+	return "Reflection", scene.Text(line, "caption"), nil
 }
 
 func (v *viewer) morningScene(todays []model.Entry) (string, map[string]any, error) {
 	day := v.day()
-	kids := []any{text("Before the day starts: read yesterday, then choose what today is for.", "caption")}
+	kids := []scene.Node{scene.Text("Before the day starts: read yesterday, then choose what today is for.", "caption")}
 
 	// Carried: open tasks left on earlier days. Nothing moved them here.
 	from := v.now.AddDate(0, 0, -31).Format("2006-01-02")
@@ -737,7 +714,7 @@ func (v *viewer) morningScene(todays []model.Entry) (string, map[string]any, err
 		for i := len(carried) - 1; i >= 0; i-- { // nearest day first
 			l.add(carried[i], 0, "Open since "+shortDay(carried[i].Date))
 		}
-		kids = append(kids, label("Carried from earlier days"), l.node())
+		kids = append(kids, scene.Label("Carried from earlier days"), l.node())
 	}
 
 	// Due from the future log: this month's items, and dated ones once
@@ -758,7 +735,7 @@ func (v *viewer) morningScene(todays []model.Entry) (string, map[string]any, err
 		for _, e := range due {
 			l.add(e, 0, "Future log · "+v.place(e))
 		}
-		kids = append(kids, label("Due from the future log"), l.node())
+		kids = append(kids, scene.Label("Due from the future log"), l.node())
 	}
 
 	// This month's task page: things for the month, not yet on a day.
@@ -772,14 +749,14 @@ func (v *viewer) morningScene(todays []model.Entry) (string, map[string]any, err
 			l.add(e, 0, "Monthly log")
 		}
 		l.maxRows = 8
-		kids = append(kids, label("This month, not yet on a day"), l.node())
+		kids = append(kids, scene.Label("This month, not yet on a day"), l.node())
 	}
 
 	l := v.newList("bujo-ritual-today", modeDay, "Nothing on today yet", todays)
 	l.compose = composeLine("Add to today", "log", map[string]any{"text": "{{input.text}}"})
-	kids = append(kids, label("Today so far"), l.node(),
-		button("day-set", "Day is set", "review_close", map[string]any{"kind": model.ReviewMorning}))
-	return "Morning · " + v.now.Format("Mon Jan 2"), stack(kids...), nil
+	kids = append(kids, scene.Label("Today so far"), l.node(),
+		scene.Button("day-set", "Day is set", "review_close", map[string]any{"kind": model.ReviewMorning}))
+	return "Morning · " + v.now.Format("Mon Jan 2"), scene.VStack(8, kids...), nil
 }
 
 func (v *viewer) eveningScene(todays []model.Entry, open int) (string, map[string]any, error) {
@@ -807,21 +784,21 @@ func (v *viewer) eveningScene(todays []model.Entry, open int) (string, map[strin
 	r.compose = composeLine("One line about today", "reflect", map[string]any{"text": "{{input.text}}"})
 	// A reflection is a note whatever it starts with.
 	r.compose["icon"] = "bujo-note"
-	kids := []any{
-		text(fmt.Sprintf("%d of %d decided", decided, len(tasks)), "title"),
-		text("Every open task gets a mark before the day closes. Nothing rolls over by itself.", "caption"),
+	kids := []scene.Node{
+		scene.Text(fmt.Sprintf("%d of %d decided", decided, len(tasks)), "title"),
+		scene.Text("Every open task gets a mark before the day closes. Nothing rolls over by itself.", "caption"),
 		l.node(),
 		r.node(),
 	}
 	if open == 0 {
-		kids = append(kids, button("day-close", "Close the day", "review_close", map[string]any{"kind": model.ReviewDay}))
+		kids = append(kids, scene.Button("day-close", "Close the day", "review_close", map[string]any{"kind": model.ReviewDay}))
 	} else {
-		b := button("day-close", fmt.Sprintf("Close the day · %d left", open), "review_close",
+		b := scene.Button("day-close", fmt.Sprintf("Close the day · %d left", open), "review_close",
 			map[string]any{"kind": model.ReviewDay, "force": true})
 		b["confirm"] = fmt.Sprintf("Close the day with %s still open? They stay on today's page.", plural(open, "task", "tasks"))
 		kids = append(kids, b)
 	}
-	return "Evening · " + v.now.Format("Mon Jan 2"), stack(kids...), nil
+	return "Evening · " + v.now.Format("Mon Jan 2"), scene.VStack(8, kids...), nil
 }
 
 func containsStr(xs []string, x string) bool {
@@ -837,17 +814,17 @@ func containsStr(xs []string, x string) bool {
 
 func (v *viewer) month() (string, map[string]any, error) {
 	m := v.month0()
-	var kids []any
+	var kids []scene.Node
 	ml, err := v.s.GetMonth(m)
 	if err != nil {
 		return "", nil, err
 	}
 	if ml != nil {
 		if ml.Theme != "" {
-			kids = append(kids, text(ml.Theme, "title"))
+			kids = append(kids, scene.Text(ml.Theme, "title"))
 		}
 		if ml.Focus != "" {
-			kids = append(kids, text("Focus: "+ml.Focus, "caption"))
+			kids = append(kids, scene.Text("Focus: "+ml.Focus, "caption"))
 		}
 	}
 
@@ -875,7 +852,7 @@ func (v *viewer) month() (string, map[string]any, error) {
 		it["meta"] = when
 	}
 	if len(cal.items) > 0 {
-		kids = append(kids, label("Coming up"), cal.node())
+		kids = append(kids, scene.Label("Coming up"), cal.node())
 	}
 
 	page, err := v.s.List(store.Filter{Scope: model.ScopeMonth, Month: m})
@@ -886,16 +863,16 @@ func (v *viewer) month() (string, map[string]any, error) {
 	l := v.newList("bujo-month-tasks", modeMonth, "Nothing on this month's task page", page)
 	l.maxRows = 20
 	l.compose = composeLine("Add to "+v.now.Format("January"), "log", map[string]any{"text": "{{input.text}}", "scope": "month"})
-	kids = append(kids, label(fmt.Sprintf("Task page · %d open · %d done", open, done)), l.node())
+	kids = append(kids, scene.Label(fmt.Sprintf("Task page · %d open · %d done", open, done)), l.node())
 
 	if ml != nil && len(ml.Goals) > 0 {
 		var b strings.Builder
 		for _, g := range ml.Goals {
 			b.WriteString("- " + g + "\n")
 		}
-		kids = append(kids, label("Goals"), map[string]any{"type": "markdown", "value": b.String()})
+		kids = append(kids, scene.Label("Goals"), map[string]any{"type": "markdown", "value": b.String()})
 	}
-	return v.now.Format("January 2006"), stack(kids...), nil
+	return v.now.Format("January 2006"), scene.VStack(8, kids...), nil
 }
 
 // ─── Future log ─────────────────────────────────────────────────────────────
@@ -927,7 +904,7 @@ func (v *viewer) future() (string, map[string]any, error) {
 			total++
 		}
 	}
-	var kids []any
+	var kids []scene.Node
 	shown := 0
 	for _, k := range keys { // List sorts by month, undated last
 		var es []model.Entry
@@ -963,7 +940,7 @@ func (v *viewer) future() (string, map[string]any, error) {
 				}
 			}
 		}
-		kids = append(kids, label(head), l.node())
+		kids = append(kids, scene.Label(head), l.node())
 	}
 	add := v.newList("bujo-future-add", modeRead, "Nothing in the future log", nil)
 	add.compose = composeLine("Someday…", "future_add", map[string]any{"text": "{{input.text}}"})
@@ -971,7 +948,7 @@ func (v *viewer) future() (string, map[string]any, error) {
 		add.empty = ""
 	}
 	kids = append(kids, add.node())
-	return fmt.Sprintf("Future log · %d", total), stack(kids...), nil
+	return fmt.Sprintf("Future log · %d", total), scene.VStack(8, kids...), nil
 }
 
 // ─── Monthly migration ──────────────────────────────────────────────────────
@@ -987,7 +964,7 @@ func (v *viewer) migration() (string, map[string]any, error) {
 		if st.Total == 0 {
 			line = "Nothing to migrate from " + last.Format("January") + "."
 		}
-		return "Monthly migration", text(line, "caption"), nil
+		return "Monthly migration", scene.Text(line, "caption"), nil
 	}
 	l := v.newList("bujo-migration", modeMigration, "", nil)
 	l.maxRows = 20
@@ -1003,8 +980,8 @@ func (v *viewer) migration() (string, map[string]any, error) {
 		l.add(e, 0, sub)
 	}
 	title := fmt.Sprintf("%s → %s · %d of %d", last.Format("Jan"), v.now.Format("Jan"), st.Decided, st.Total)
-	return title, stack(
-		text("Is it still worth your time? Each task gets one decision: did it, "+v.now.Format("January")+", later, or let go.", "caption"),
+	return title, scene.VStack(8,
+		scene.Text("Is it still worth your time? Each task gets one decision: did it, "+v.now.Format("January")+", later, or let go.", "caption"),
 		l.node(),
 	), nil
 }
@@ -1026,7 +1003,7 @@ func (v *viewer) trackers() (string, map[string]any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	var kids []any
+	var kids []scene.Node
 	n := 0
 	for _, c := range idx.Collections {
 		if c.Kind != model.KindTracker {
@@ -1040,21 +1017,21 @@ func (v *viewer) trackers() (string, map[string]any, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		kids = append(kids, label(c.Name), v.squares(c, marked))
+		kids = append(kids, scene.Label(c.Name), v.squares(c, marked))
 	}
 	if n == 0 {
-		return "Trackers", stack(
-			text("No trackers yet. A tracker is a habit with one square per day: type its name below, then tap a day to fill it.", "caption"),
+		return "Trackers", scene.VStack(8,
+			scene.Text("No trackers yet. A tracker is a habit with one square per day: type its name below, then tap a day to fill it.", "caption"),
 			newTrackerLine()), nil
 	}
 	kids = append(kids, newTrackerLine())
-	return fmt.Sprintf("Trackers · last %d days", trackerDays), stack(kids...), nil
+	return fmt.Sprintf("Trackers · last %d days", trackerDays), scene.VStack(8, kids...), nil
 }
 
 // ─── Stale ──────────────────────────────────────────────────────────────────
 
 func (v *viewer) stale() (string, map[string]any, error) {
-	d, m := v.p.staleThresholds(nil, nil)
+	d, m := v.j.staleThresholds(nil, nil)
 	tasks, err := v.s.Stale(d, m)
 	if err != nil {
 		return "", nil, err

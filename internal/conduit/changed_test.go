@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 	"github.com/jefflaplante/bujo/internal/model"
 	"github.com/jefflaplante/bujo/internal/store"
 )
@@ -17,7 +18,7 @@ import (
 // slugs lists the journal's collections.
 func (f *fixture) slugs(t *testing.T) []string {
 	t.Helper()
-	idx, err := f.p.Store.Collections()
+	idx, err := f.j.Store.Collections()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,16 +35,16 @@ func (f *fixture) slugs(t *testing.T) []string {
 func (f *fixture) drawAll(t *testing.T, slugs []string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, v := range views() {
-		reqs := []ViewRequest{{View: v.Name, Supports: []string{SheetCapability}}}
+	for _, v := range f.p.Views {
+		reqs := []protocol.ViewRequest{{View: v.Name, Supports: []string{protocol.CapSheet}}}
 		if v.Sheet {
 			reqs = nil
 			for _, slug := range slugs {
-				reqs = append(reqs, ViewRequest{View: v.Name, Args: map[string]any{"name": slug}, Supports: []string{SheetCapability}})
+				reqs = append(reqs, protocol.ViewRequest{View: v.Name, Args: map[string]any{"name": slug}, Supports: []string{protocol.CapSheet}})
 			}
 		}
 		for _, req := range reqs {
-			res, err := f.p.Draw(req)
+			res, err := f.p.View(req)
 			if err != nil || !res.OK {
 				t.Fatalf("view %s: %v %v", v.Name, err, res)
 			}
@@ -251,7 +252,7 @@ func TestStaleTileDropsATaskPutOff(t *testing.T) {
 // records had ids.
 func (f *fixture) stripRecordIDs(t *testing.T, slug string) {
 	t.Helper()
-	path := filepath.Join(f.p.Store.Dir, "collections", slug+".json")
+	path := filepath.Join(f.j.Store.Dir, "collections", slug+".json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -271,10 +272,10 @@ func (f *fixture) stripRecordIDs(t *testing.T, slug string) {
 	if err := os.WriteFile(path, out, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", f.p.Store.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "test: records without ids").Run(); err != nil {
+	if err := exec.Command("git", "-C", f.j.Store.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "test: records without ids").Run(); err != nil {
 		t.Fatal(err)
 	}
 	// A store reads each file once: start again from what is on disk.
-	f.p.Store = store.New(f.p.Store.Dir)
-	f.p.Store.Now = func() time.Time { return f.now }
+	f.j.Store = store.New(f.j.Store.Dir)
+	f.j.Store.Now = func() time.Time { return f.now }
 }

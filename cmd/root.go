@@ -42,8 +42,11 @@ var unlockJournal = func() {}
 // skip it.
 func lockJournal(cmd *cobra.Command, args []string) error {
 	switch cmd.Name() {
-	case "init", "version", "help", "manifest", "completion", "paths":
+	case "init", "version", "help", "completion", "paths":
 		return nil
+	}
+	if cmd.Parent() == conduitCmd {
+		return nil // the plugin takes the lock itself (Plugin.Open)
 	}
 	unlock, err := store.New(ResolveDir()).Lock()
 	if err != nil {
@@ -70,23 +73,15 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
 }
 
-// ResolveDir returns the bujo data directory, checking flag > env > default.
+// ResolveDir returns the bujo data directory, checking flag > env > default
+// (conduit.Dirs).
 func ResolveDir() string {
-	dir, _ := ResolveDirSource()
+	if bujoDir == "" && os.Getenv("BUJO_DIR") == "" {
+		if _, err := os.UserHomeDir(); err != nil {
+			fmt.Fprintln(os.Stderr, "error: cannot determine home directory")
+			os.Exit(1)
+		}
+	}
+	dir, _ := conduit.Dirs().Resolve(bujoDir)
 	return dir
-}
-
-// ResolveDirSource is ResolveDir with what chose the directory.
-func ResolveDirSource() (dir, source string) {
-	if bujoDir != "" {
-		return bujoDir, "--dir"
-	}
-	if env := os.Getenv("BUJO_DIR"); env != "" {
-		return env, "$BUJO_DIR"
-	}
-	if _, err := os.UserHomeDir(); err != nil {
-		fmt.Fprintln(os.Stderr, "error: cannot determine home directory")
-		os.Exit(1)
-	}
-	return conduit.DefaultDir(), "default (no --dir or $BUJO_DIR)"
 }

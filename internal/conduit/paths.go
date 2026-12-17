@@ -5,10 +5,18 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/datadir"
+	"github.com/jefflaplante/aegis-plugin-sdk/pathsreport"
 	"github.com/jefflaplante/bujo/internal/export"
-
-	"github.com/jefflaplante/bujo/internal/pathsreport"
 )
+
+// Dirs is where bujo keeps its journal: --dir, else $BUJO_DIR, else
+// ~/.bujo. It is one home: bujo never reads $CONDUIT_PLUGIN_DATA, so the
+// command line and the Conduit plugin use the same journal whenever they
+// run as the same user.
+func Dirs() datadir.Spec {
+	return datadir.Spec{Tool: "bujo", Env: "BUJO_DIR", Default: DefaultDir(), PluginData: false}
+}
 
 // DefaultDir is the journal's directory when nothing names another: ~/.bujo.
 func DefaultDir() string {
@@ -19,15 +27,12 @@ func DefaultDir() string {
 	return filepath.Join(home, ".bujo")
 }
 
-// PathsReport says which journal a run uses and what chose it: dir is the
-// data directory in effect, source what named it (--dir, $BUJO_DIR, the
-// default). It opens, locks and creates nothing.
-func PathsReport(dir, source, version string) *pathsreport.Report {
-	r := pathsreport.New("bujo", version)
-	if source == "" {
-		source = "given by the caller"
-	}
-	r.Add("data directory", dir, source)
+// PathsReport says which journal a run uses and what chose it, given the
+// --dir flag (empty when it was not given). It opens, locks and creates
+// nothing.
+func PathsReport(dirFlag, version string) *pathsreport.Report {
+	r := Dirs().Report(dirFlag, version, "config.json", "entries")
+	dir := r.Paths[0].Path
 	cfg := r.Add("config file", filepath.Join(dir, "config.json"), "")
 	if !cfg.Exists {
 		cfg.Note = "no journal here: run `bujo init`"
@@ -58,26 +63,5 @@ func PathsReport(dir, source, version string) *pathsreport.Report {
 			r.None("Markdown export", "none set (obsidian_export_path in config.json)")
 		}
 	}
-	r.AddEnv("BUJO_DIR", "CONDUIT_PLUGIN_DATA", "CONDUIT_DATA_DIR")
-
-	cands := []pathsreport.Candidate{{Path: DefaultDir(), Why: "default location"}}
-	if d := os.Getenv("BUJO_DIR"); d != "" {
-		cands = append(cands, pathsreport.Candidate{Path: d, Why: "$BUJO_DIR"})
-	}
-	cands = append(cands, pathsreport.ConduitCandidates("bujo")...)
-	r.AddOthers(dir, cands, []string{"config.json", "entries"}, func(p string) string {
-		return "bujo --dir " + p + " <command>, or set BUJO_DIR=" + p
-	})
-	if r.RunAs != "conduit plugin" {
-		r.Note("bujo does not read $CONDUIT_PLUGIN_DATA: the Conduit plugin uses the BUJO_DIR in its config entry's env, else ~/.bujo of the user the gateway runs as. `conduit plugins call bujo paths` shows the plugin's own answer.")
-	}
 	return r
-}
-
-func toolPaths(p *Plugin, raw json.RawMessage) (*CallResult, error) {
-	if err := decode(raw, &struct{}{}); err != nil {
-		return nil, err
-	}
-	r := PathsReport(p.Store.Dir, p.DirSource, p.Version)
-	return &CallResult{Content: r.Text(), Data: r}, nil
 }

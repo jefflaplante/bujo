@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 	"github.com/jefflaplante/bujo/internal/store"
 )
 
 // compose types a line into a list's compose line, as Conduit does.
-func (f *fixture) compose(t *testing.T, l map[string]any, input string) *CallResult {
+func (f *fixture) compose(t *testing.T, l map[string]any, input string) *plugin.Result {
 	t.Helper()
 	c, ok := l["compose"].(map[string]any)
 	if !ok {
@@ -39,7 +41,7 @@ func TestNewTrackerFromTheTile(t *testing.T) {
 		t.Fatalf("new tracker: %s", res.Error)
 	}
 	_, root = f.scene(t, "trackers")
-	sq := findAction(root, "trk.walk-rex."+f.p.today())
+	sq := findAction(root, "trk.walk-rex."+f.j.today())
 	if sq == nil {
 		t.Fatalf("no square for today in %v", root)
 	}
@@ -48,7 +50,7 @@ func TestNewTrackerFromTheTile(t *testing.T) {
 		t.Fatalf("tick: %s", res.Error)
 	}
 	_, root = f.scene(t, "trackers")
-	if sq := findAction(root, "trk.walk-rex."+f.p.today()); sq["on"] != true {
+	if sq := findAction(root, "trk.walk-rex."+f.j.today()); sq["on"] != true {
 		t.Errorf("today is not filled: %v", sq)
 	}
 	// The tracker's row in the index opens its sheet: the same squares and
@@ -57,7 +59,7 @@ func TestNewTrackerFromTheTile(t *testing.T) {
 	if title != "Walk Rex" {
 		t.Errorf("sheet title %q", title)
 	}
-	sq = findAction(sheet, "trk.walk-rex."+f.p.today())
+	sq = findAction(sheet, "trk.walk-rex."+f.j.today())
 	if sq == nil || sq["on"] != true {
 		t.Fatalf("the sheet's square for today: %v", sq)
 	}
@@ -86,13 +88,13 @@ func TestCollectionsTileShowsNoContents(t *testing.T) {
 	f.call(t, "collection_add", map[string]any{"name": "Gifts", "line": "who: Rex; what: A quokka ball"})
 	f.call(t, "collection_create", map[string]any{"name": "Stretch", "kind": "tracker"})
 	f.call(t, "track", map[string]any{"tracker": "Stretch"})
-	for _, supports := range [][]string{nil, {SheetCapability}} {
-		title, root := f.sceneOf(t, ViewRequest{View: "collections", Supports: supports})
+	for _, supports := range [][]string{nil, {protocol.CapSheet}} {
+		title, root := f.sceneOf(t, protocol.ViewRequest{View: "collections", Supports: supports})
 		if title != "Collections · 5" || root["type"] != "list" || root["id"] != "bujo-collections" {
 			t.Fatalf("the tile is not the index alone: %q %v", title, root["type"])
 		}
 		raw, _ := json.Marshal(root)
-		for _, secret := range []string{"zebra", "quokka", "Rex", f.p.today()} {
+		for _, secret := range []string{"zebra", "quokka", "Rex", f.j.today()} {
 			if strings.Contains(string(raw), secret) {
 				t.Errorf("supports %v: the tile shows %q from inside a collection", supports, secret)
 			}
@@ -255,7 +257,7 @@ func TestRecordsSheetReachesEveryRecord(t *testing.T) {
 	f.call(t, "collection_create", map[string]any{"name": "Notes", "kind": "records"})
 	const n = 2*sheetPage + 30
 	for i := 0; i < n; i++ {
-		if _, err := f.p.Store.AddRecord("Notes", map[string]any{"text": fmt.Sprintf("Note %03d %s", i, strings.Repeat("*long* ", 60))}); err != nil {
+		if _, err := f.j.Store.AddRecord("Notes", map[string]any{"text": fmt.Sprintf("Note %03d %s", i, strings.Repeat("*long* ", 60))}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -364,16 +366,16 @@ func TestManageACollection(t *testing.T) {
 		}
 	}
 	// An open sheet of it says so rather than failing.
-	title, sheet = f.sceneOf(t, ViewRequest{View: "collection", Args: map[string]any{"name": "packing-list"}})
+	title, sheet = f.sceneOf(t, protocol.ViewRequest{View: "collection", Args: map[string]any{"name": "packing-list"}})
 	if title != "Collection" || !strings.Contains(scenesText(sheet), "git history") {
 		t.Errorf("sheet of a deleted collection: %q %v", title, sheet)
 	}
 	// And the journal's history brings it back.
-	if out, err := exec.Command("git", "-C", f.p.Store.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "revert", "--no-edit", "HEAD").CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "-C", f.j.Store.Dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "revert", "--no-edit", "HEAD").CombinedOutput(); err != nil {
 		t.Fatalf("git revert: %v %s", err, out)
 	}
-	f.p.Store = store.New(f.p.Store.Dir)
-	f.p.Store.Now = func() time.Time { return f.now }
+	f.j.Store = store.New(f.j.Store.Dir)
+	f.j.Store.Now = func() time.Time { return f.now }
 	if _, sheet = f.collectionSheet(t, "packing-list"); len(rows(findList(sheet, "bujo-col-packing-list"))) != 2 {
 		t.Errorf("after the revert: %v", sheet)
 	}

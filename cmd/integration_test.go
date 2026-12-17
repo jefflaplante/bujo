@@ -12,7 +12,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 	"github.com/jefflaplante/bujo/internal/conduit"
+	"github.com/jefflaplante/bujo/internal/store"
 )
 
 var testBinary string
@@ -269,7 +271,7 @@ func TestEveryCommand(t *testing.T) {
 
 // Every tool has a command and the command list has no strays.
 func TestEveryToolIsACommand(t *testing.T) {
-	for _, d := range conduit.Tools() {
+	for _, d := range (&conduit.Journal{Store: store.New("")}).Plugin().Manifest().Tools {
 		args := []string{d.Name}
 		if g, rest, found := strings.Cut(d.Name, "_"); found && toolGroups[g] != "" {
 			args = []string{g, rest}
@@ -390,7 +392,7 @@ func TestPluginViewsAndTapsThroughTheBinary(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("manifest: exit %d\n%s", code, errOut)
 	}
-	var m conduit.Manifest
+	var m protocol.Manifest
 	if err := json.Unmarshal([]byte(out), &m); err != nil {
 		t.Fatal(err)
 	}
@@ -411,8 +413,8 @@ func TestPluginViewsAndTapsThroughTheBinary(t *testing.T) {
 			t.Fatalf("view %s: %v\n%s", v.Name, err, out)
 		}
 	}
-	if _, _, code := run(t, dir, "", "conduit", "view", "nonsense"); code == 0 {
-		t.Error("an unknown view must be a protocol failure")
+	if out, _, code := run(t, dir, "", "conduit", "view", "nonsense"); code != 0 || !strings.Contains(out, `"ok":false`) {
+		t.Errorf("an unknown view is the view's failure: exit %d\n%s", code, out)
 	}
 
 	// A sheet view takes its arguments on stdin, and only says what a
