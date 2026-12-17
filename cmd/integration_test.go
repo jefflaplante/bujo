@@ -453,3 +453,39 @@ func TestPluginViewsAndTapsThroughTheBinary(t *testing.T) {
 		t.Fatalf("pushed item: %+v", got)
 	}
 }
+
+// paths names the journal a run uses and what chose it, for an initialized
+// journal and for a directory with none, and takes no lock.
+func TestPaths(t *testing.T) {
+	dir := journal(t)
+	out := ok(t, dir, "paths")
+	has(t, out, "bujo", "run as: command line", dir, "chosen by: $BUJO_DIR", "config file", "git history")
+	other := t.TempDir()
+	out = ok(t, dir, "--dir", other, "paths")
+	has(t, out, other, "chosen by: --dir", "no journal here")
+	var rep struct {
+		Tool  string `json:"tool"`
+		Paths []struct {
+			Name, Path, Source string
+			Exists             bool
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(ok(t, dir, "paths", "--json")), &rep); err != nil {
+		t.Fatalf("paths --json: %v", err)
+	}
+	if rep.Tool != "bujo" || len(rep.Paths) == 0 || rep.Paths[0].Path != dir || !rep.Paths[0].Exists {
+		t.Fatalf("paths --json: %+v", rep)
+	}
+	// The plugin's answer comes over the protocol.
+	out = ok2(t, dir, `{"protocol":1,"args":{},"context":{"origin":"cli"}}`, "conduit", "call", "paths")
+	has(t, out, `"ok":true`, "chosen by: $BUJO_DIR")
+}
+
+func ok2(t *testing.T, dir, stdin string, args ...string) string {
+	t.Helper()
+	out, errOut, code := run(t, dir, stdin, args...)
+	if code != 0 {
+		t.Fatalf("bujo %s: exit %d\n%s%s", strings.Join(args, " "), code, out, errOut)
+	}
+	return out
+}

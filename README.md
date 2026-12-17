@@ -181,6 +181,17 @@ Default: `~/.bujo/` (override with `--dir` flag or `BUJO_DIR` env var).
 The data directory is a git repository. Every command that changes
 something is one commit, and it rewrites only the month it touches.
 
+`bujo paths` (add `--json` for a script) shows the directory a run would
+use, what chose it (`--dir`, `BUJO_DIR` or the default), its config file,
+the export target, and every other journal it finds on the machine, with a
+warning when there is one. It locks and creates nothing. The Conduit
+plugin answers the same question for itself, so the two can be compared:
+
+```bash
+bujo paths                         # what a command typed here would use
+conduit plugins call bujo paths    # what the plugin uses
+```
+
 ## Design Principles
 
 - **JSON is the source of truth** — never parse Markdown

@@ -221,6 +221,7 @@ func TestEveryTool(t *testing.T) {
 		{"stale", map[string]any{"days": 0, "migrations": 3}, "Replace the hallway bulb"},
 		{"export", map[string]any{"target": filepath.Join(t.TempDir(), "out")}, ""},
 		{"upgrade", map[string]any{}, ""},
+		{"paths", map[string]any{}, "data directory"},
 	}
 	ran := map[string]bool{}
 	recordID := ""

@@ -20,6 +20,9 @@ import (
 type Plugin struct {
 	Store   *store.Store
 	Version string
+	// DirSource says what chose the journal's directory (--dir, $BUJO_DIR,
+	// the default), for the paths report.
+	DirSource string
 }
 
 // handler runs one tool. args is the raw JSON object of the call.
@@ -65,7 +68,8 @@ func (p *Plugin) Call(name string, args json.RawMessage, ctx CallContext) (*Call
 			continue
 		}
 		p.Store.Origin = ctx.Origin
-		if name != "upgrade" {
+		// paths answers for a directory with no journal too.
+		if name != "upgrade" && name != "paths" {
 			if err := p.Store.Ready(); err != nil {
 				return &CallResult{OK: false, Error: err.Error()}, nil
 			}
@@ -451,6 +455,9 @@ func Tools() []ToolDef {
 		{Tool{Name: "export", Effect: "write",
 			Description: "Write the journal as Markdown files for Obsidian, to the configured export path.",
 			InputSchema: obj(map[string]any{"target": str("Directory to write to (default: obsidian_export_path from bujo config)")})}, "", toolExport},
+		{Tool{Name: "paths", Effect: "read",
+			Description: "Where this journal is and what chose that place: the data directory, its config file, entries, event log and git history, the Markdown export target, the environment variables consulted, and any second journal found on the machine. For checking that the command line and the plugin use one journal. Reads only; shows no entries.",
+			InputSchema: obj(map[string]any{})}, "", toolPaths},
 		{Tool{Name: "upgrade", Effect: "write", Changes: entryViews,
 			Description: "Bring a journal up to date, in place: convert the old single-file layout to the current one, and give an id to every record written before records had ids. Does nothing to a journal that is already current.",
 			InputSchema: obj(map[string]any{})}, "", toolUpgrade},

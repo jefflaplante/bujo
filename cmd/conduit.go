@@ -35,7 +35,8 @@ and exits 0. A non-zero exit means the request itself could not be served.`,
 }
 
 func conduitPlugin() *conduit.Plugin {
-	return &conduit.Plugin{Store: store.New(ResolveDir()), Version: Version}
+	dir, source := ResolveDirSource()
+	return &conduit.Plugin{Store: store.New(dir), Version: Version, DirSource: source}
 }
 
 func writeJSON(v any) error {

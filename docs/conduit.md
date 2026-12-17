@@ -106,6 +106,7 @@ the agent and a tap run the same code. Required arguments are in bold.
 | `history` | read | **`id`** |
 | `stale` | read | `days`, `migrations` |
 | `export` | write | `target` |
+| `paths` | read | |
 | `upgrade` | write | |
 
 Ids are the entries' 8-character ids; a unique prefix works. Dates take

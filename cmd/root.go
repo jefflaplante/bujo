@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/jefflaplante/bujo/internal/conduit"
 	"github.com/jefflaplante/bujo/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -24,7 +25,9 @@ and exports to Markdown for Obsidian sync.
 Every mutation auto-commits to the local git repository. Output is rendered as
 Markdown by default; use --json for machine-readable output.
 
-Data directory defaults to ~/.bujo (override with --dir or BUJO_DIR env var).`,
+Data directory defaults to ~/.bujo (override with --dir or BUJO_DIR env var).
+"bujo paths" shows which one a run uses and warns when a second journal
+exists somewhere else.`,
 	PersistentPreRunE: lockJournal,
 	// Execute prints the error once; cobra would print it a second time.
 	SilenceErrors: true,
@@ -39,7 +42,7 @@ var unlockJournal = func() {}
 // skip it.
 func lockJournal(cmd *cobra.Command, args []string) error {
 	switch cmd.Name() {
-	case "init", "version", "help", "manifest", "completion":
+	case "init", "version", "help", "manifest", "completion", "paths":
 		return nil
 	}
 	unlock, err := store.New(ResolveDir()).Lock()
@@ -69,16 +72,21 @@ func init() {
 
 // ResolveDir returns the bujo data directory, checking flag > env > default.
 func ResolveDir() string {
+	dir, _ := ResolveDirSource()
+	return dir
+}
+
+// ResolveDirSource is ResolveDir with what chose the directory.
+func ResolveDirSource() (dir, source string) {
 	if bujoDir != "" {
-		return bujoDir
+		return bujoDir, "--dir"
 	}
 	if env := os.Getenv("BUJO_DIR"); env != "" {
-		return env
+		return env, "$BUJO_DIR"
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if _, err := os.UserHomeDir(); err != nil {
 		fmt.Fprintln(os.Stderr, "error: cannot determine home directory")
 		os.Exit(1)
 	}
-	return home + "/.bujo"
+	return conduit.DefaultDir(), "default (no --dir or $BUJO_DIR)"
 }
