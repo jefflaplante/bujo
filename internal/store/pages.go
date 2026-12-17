@@ -39,7 +39,7 @@ func Slug(name string) string {
 // Collection finds a collection by name or slug (case-insensitive).
 func (s *Store) Collection(name string) (*model.CollectionMeta, error) {
 	if strings.TrimSpace(name) == "" {
-		return nil, fmt.Errorf("a collection name is required")
+		return nil, invalidf("a collection name is required")
 	}
 	idx, err := s.Collections()
 	if err != nil {
@@ -51,7 +51,7 @@ func (s *Store) Collection(name string) (*model.CollectionMeta, error) {
 			return c, nil
 		}
 	}
-	return nil, fmt.Errorf("collection %q not found", name)
+	return nil, invalidf("collection %q not found", name)
 }
 
 // CreateCollection adds a collection of the given kind (default bullets).
@@ -59,16 +59,16 @@ func (s *Store) CreateCollection(name, kind, description string) (*model.Collect
 	name = strings.TrimSpace(name)
 	slug := Slug(name)
 	if slug == "" {
-		return nil, fmt.Errorf("a collection name with a letter or digit is required")
+		return nil, invalidf("a collection name with a letter or digit is required")
 	}
 	if kind == "" {
 		kind = model.KindBullets
 	}
 	if kind != model.KindBullets && kind != model.KindRecords && kind != model.KindTracker {
-		return nil, fmt.Errorf("kind must be bullets, records or tracker")
+		return nil, invalidf("kind must be bullets, records or tracker")
 	}
 	if _, err := s.Collection(name); err == nil {
-		return nil, fmt.Errorf("collection %q already exists", name)
+		return nil, invalidf("collection %q already exists", name)
 	}
 	idx, err := s.Collections()
 	if err != nil {
@@ -92,7 +92,7 @@ func (s *Store) CreateCollection(name, kind, description string) (*model.Collect
 // CollectionPage reads a bullets or records collection's file.
 func (s *Store) CollectionPage(meta *model.CollectionMeta) (*model.Page, error) {
 	if meta.File == "" {
-		return nil, fmt.Errorf("collection %q is a tracker: it has no page", meta.Name)
+		return nil, invalidf("collection %q is a tracker: it has no page", meta.Name)
 	}
 	return s.page(meta.File)
 }
@@ -136,7 +136,7 @@ func (s *Store) Track(name, date string, on *bool) (bool, error) {
 		return false, err
 	}
 	if meta.Kind != model.KindTracker {
-		return false, fmt.Errorf("collection %q is not a tracker", meta.Name)
+		return false, invalidf("collection %q is not a tracker", meta.Name)
 	}
 	if date == "" {
 		date = s.Today()
@@ -319,7 +319,7 @@ func (s *Store) Review(kind, key string) (*ReviewStatus, error) {
 		}
 		SortLogged(tasks)
 	default:
-		return nil, fmt.Errorf("kind must be day, month or morning")
+		return nil, invalidf("kind must be day, month or morning")
 	}
 	st := &ReviewStatus{Kind: kind, Key: key, Total: len(tasks), Undecided: []model.Entry{}}
 	for _, e := range tasks {

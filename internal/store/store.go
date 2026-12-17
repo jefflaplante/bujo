@@ -34,7 +34,7 @@ import (
 
 // ErrOldLayout is returned by every command but upgrade for a journal that
 // still has the single daily.json.
-var ErrOldLayout = errors.New("this journal has the old layout: run `bujo upgrade`")
+var ErrOldLayout error = &InvalidError{errors.New("this journal has the old layout: run `bujo upgrade`")}
 
 // Store manages one journal directory.
 type Store struct {
@@ -80,7 +80,7 @@ func (s *Store) NeedsUpgrade() bool {
 // Ready returns nil for an initialized journal in the current layout.
 func (s *Store) Ready() error {
 	if !s.IsInitialized() {
-		return fmt.Errorf("no bujo journal in %s: run `bujo init`", s.Dir)
+		return invalidf("no bujo journal in %s: run `bujo init`", s.Dir)
 	}
 	cfg, err := s.LoadConfig()
 	if err != nil {
@@ -90,7 +90,7 @@ func (s *Store) Ready() error {
 		return ErrOldLayout
 	}
 	if cfg.Layout > model.Layout {
-		return fmt.Errorf("this journal has layout %d, newer than this bujo understands (%d): update bujo", cfg.Layout, model.Layout)
+		return invalidf("this journal has layout %d, newer than this bujo understands (%d): update bujo", cfg.Layout, model.Layout)
 	}
 	return nil
 }
@@ -366,7 +366,7 @@ func (s *Store) each(rels []string, fn func(rel string, e *model.Entry) bool) er
 func (s *Store) find(idOrPrefix string) (*model.Entry, string, error) {
 	idOrPrefix = strings.TrimSpace(idOrPrefix)
 	if idOrPrefix == "" {
-		return nil, "", fmt.Errorf("an entry id is required")
+		return nil, "", invalidf("an entry id is required")
 	}
 	rels, err := s.pageFiles()
 	if err != nil {
@@ -394,11 +394,11 @@ func (s *Store) find(idOrPrefix string) (*model.Entry, string, error) {
 	})
 	switch n {
 	case 0:
-		return nil, "", fmt.Errorf("no entry found matching %q", idOrPrefix)
+		return nil, "", invalidf("no entry found matching %q", idOrPrefix)
 	case 1:
 		return hit, hitRel, nil
 	}
-	return nil, "", fmt.Errorf("ambiguous prefix %q matches %d entries", idOrPrefix, n)
+	return nil, "", invalidf("ambiguous prefix %q matches %d entries", idOrPrefix, n)
 }
 
 // Get returns a copy of the entry with the given id or unique prefix.
@@ -492,14 +492,14 @@ func containsTag(tags []string, tag string) bool {
 
 func validDate(d string) error {
 	if _, err := time.Parse("2006-01-02", d); err != nil {
-		return fmt.Errorf("date %q: use YYYY-MM-DD", d)
+		return invalidf("date %q: use YYYY-MM-DD", d)
 	}
 	return nil
 }
 
 func validMonth(m string) error {
 	if _, err := time.Parse("2006-01", m); err != nil {
-		return fmt.Errorf("month %q: use YYYY-MM", m)
+		return invalidf("month %q: use YYYY-MM", m)
 	}
 	return nil
 }

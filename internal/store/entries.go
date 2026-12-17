@@ -50,14 +50,14 @@ func (s *Store) newEntry(a AddSpec) (*model.Entry, error) {
 	}
 	text := tidyText(strings.TrimSpace(a.Text), a.Type, a.Time)
 	if text == "" {
-		return nil, fmt.Errorf("text is required")
+		return nil, invalidf("text is required")
 	}
 	if !model.ValidType(a.Type) {
-		return nil, fmt.Errorf("type must be task, event or note")
+		return nil, invalidf("type must be task, event or note")
 	}
 	if a.Time != "" {
 		if _, err := time.Parse("15:04", a.Time); err != nil {
-			return nil, fmt.Errorf("time %q: use HH:MM", a.Time)
+			return nil, invalidf("time %q: use HH:MM", a.Time)
 		}
 	}
 	e := model.Entry{
@@ -70,7 +70,7 @@ func (s *Store) newEntry(a AddSpec) (*model.Entry, error) {
 	}
 	for _, sig := range a.Signifiers {
 		if !knownSignifier(sig) {
-			return nil, fmt.Errorf("signifier %q: use priority, inspiration or explore", sig)
+			return nil, invalidf("signifier %q: use priority, inspiration or explore", sig)
 		}
 		if !e.Has(sig) {
 			e.Signifiers = append(e.Signifiers, sig)
@@ -90,10 +90,10 @@ func (s *Store) newEntry(a AddSpec) (*model.Entry, error) {
 			return nil, fmt.Errorf("parent: %w", err)
 		}
 		if parent.Page() != e.Page() {
-			return nil, fmt.Errorf("parent %s is on another page", parent.ID)
+			return nil, invalidf("parent %s is on another page", parent.ID)
 		}
 		if s.depth(*parent) >= 2 {
-			return nil, fmt.Errorf("entries nest two levels deep at most")
+			return nil, invalidf("entries nest two levels deep at most")
 		}
 		e.Parent = parent.ID
 	}
@@ -132,7 +132,7 @@ func (s *Store) place(e *model.Entry, scope model.Scope, date, month, collection
 				return err
 			}
 			if month != "" && month != date[:7] {
-				return fmt.Errorf("date %s is not in month %s", date, month)
+				return invalidf("date %s is not in month %s", date, month)
 			}
 			month = date[:7]
 		}
@@ -148,11 +148,11 @@ func (s *Store) place(e *model.Entry, scope model.Scope, date, month, collection
 			return err
 		}
 		if meta.Kind != model.KindBullets {
-			return fmt.Errorf("collection %q holds %s, not bullets", meta.Name, meta.Kind)
+			return invalidf("collection %q holds %s, not bullets", meta.Name, meta.Kind)
 		}
 		e.Collection = meta.Slug
 	default:
-		return fmt.Errorf("scope must be day, month, future or collection")
+		return invalidf("scope must be day, month, future or collection")
 	}
 	return nil
 }
@@ -200,10 +200,10 @@ func (s *Store) change(id, action string, fn func(e *model.Entry) error) (*model
 func (s *Store) Complete(id string) (*model.Entry, error) {
 	return s.change(id, "complete", func(e *model.Entry) error {
 		if e.Type != model.TypeTask {
-			return fmt.Errorf("cannot complete a %s: only tasks", e.Type)
+			return invalidf("cannot complete a %s: only tasks", e.Type)
 		}
 		if e.Status != model.StatusOpen {
-			return fmt.Errorf("task %s is %s, not open", e.ID, e.Status)
+			return invalidf("task %s is %s, not open", e.ID, e.Status)
 		}
 		now := s.nowUTC()
 		e.Status, e.Completed = model.StatusCompleted, &now
@@ -215,7 +215,7 @@ func (s *Store) Complete(id string) (*model.Entry, error) {
 func (s *Store) Reopen(id string) (*model.Entry, error) {
 	return s.change(id, "reopen", func(e *model.Entry) error {
 		if e.Status != model.StatusCompleted && e.Status != model.StatusCancelled {
-			return fmt.Errorf("%s %s is %s: only a completed or cancelled entry can be reopened", e.Type, e.ID, e.Status)
+			return invalidf("%s %s is %s: only a completed or cancelled entry can be reopened", e.Type, e.ID, e.Status)
 		}
 		e.Status, e.Completed, e.Cancelled = restingStatus(e.Type), nil, nil
 		return nil
@@ -235,7 +235,7 @@ func restingStatus(t model.EntryType) model.EntryStatus {
 func (s *Store) Cancel(id string) (*model.Entry, error) {
 	return s.change(id, "cancel", func(e *model.Entry) error {
 		if e.Status != restingStatus(e.Type) {
-			return fmt.Errorf("%s %s is %s: it cannot be cancelled", e.Type, e.ID, e.Status)
+			return invalidf("%s %s is %s: it cannot be cancelled", e.Type, e.ID, e.Status)
 		}
 		now := s.nowUTC()
 		e.Status, e.Cancelled = model.StatusCancelled, &now
@@ -257,29 +257,29 @@ type EditSpec struct {
 func (s *Store) Edit(id string, spec EditSpec) (*model.Entry, error) {
 	return s.change(id, "edit", func(e *model.Entry) error {
 		if spec.Text == nil && spec.Time == nil && spec.Type == nil && spec.Tags == nil {
-			return fmt.Errorf("give at least one of text, time, type or tags")
+			return invalidf("give at least one of text, time, type or tags")
 		}
 		if spec.Text != nil {
 			t := strings.TrimSpace(*spec.Text)
 			if t == "" {
-				return fmt.Errorf("text cannot be empty")
+				return invalidf("text cannot be empty")
 			}
 			e.Text = t
 		}
 		if spec.Time != nil {
 			if *spec.Time != "" {
 				if _, err := time.Parse("15:04", *spec.Time); err != nil {
-					return fmt.Errorf("time %q: use HH:MM", *spec.Time)
+					return invalidf("time %q: use HH:MM", *spec.Time)
 				}
 			}
 			e.Time = *spec.Time
 		}
 		if spec.Type != nil && *spec.Type != e.Type {
 			if !model.ValidType(*spec.Type) {
-				return fmt.Errorf("type must be task, event or note")
+				return invalidf("type must be task, event or note")
 			}
 			if e.Status != restingStatus(e.Type) {
-				return fmt.Errorf("%s %s is %s: its type cannot change", e.Type, e.ID, e.Status)
+				return invalidf("%s %s is %s: its type cannot change", e.Type, e.ID, e.Status)
 			}
 			e.Type, e.Status = *spec.Type, restingStatus(*spec.Type)
 		}
@@ -299,7 +299,7 @@ func (s *Store) Edit(id string, spec EditSpec) (*model.Entry, error) {
 func (s *Store) Signify(id, sig string, on *bool) (*model.Entry, error) {
 	return s.change(id, "signify", func(e *model.Entry) error {
 		if !knownSignifier(sig) {
-			return fmt.Errorf("signifier %q: use priority, inspiration or explore", sig)
+			return invalidf("signifier %q: use priority, inspiration or explore", sig)
 		}
 		want := !e.Has(sig)
 		if on != nil {
@@ -359,7 +359,7 @@ func (s *Store) copyTo(id, action string, status model.EntryStatus, rewrite stri
 	}
 	if c.Page() == e.Page() {
 		if rewrite == "" || rewrite == e.Text {
-			return nil, nil, fmt.Errorf("%s %s is already on that page", e.Type, e.ID)
+			return nil, nil, invalidf("%s %s is already on that page", e.Type, e.ID)
 		}
 		// Written out again on the page it is already on: there is
 		// nowhere to copy it to, so the words change where it stands.
@@ -418,10 +418,10 @@ func (s *Store) Migrate(id string, m MigrateSpec) (orig, copy *model.Entry, err 
 	}
 	return s.copyTo(id, "migrate", model.StatusMigrated, m.Rewrite, func(e model.Entry) error {
 		if e.Type == model.TypeNote {
-			return fmt.Errorf("cannot migrate a note: only tasks and events")
+			return invalidf("cannot migrate a note: only tasks and events")
 		}
 		if e.Status != restingStatus(e.Type) {
-			return fmt.Errorf("cannot migrate %s %s: it is %s", e.Type, e.ID, e.Status)
+			return invalidf("cannot migrate %s %s: it is %s", e.Type, e.ID, e.Status)
 		}
 		if hops := s.Hops(e); e.Type == model.TypeTask && limit > 0 && hops >= limit && strings.TrimSpace(m.Rewrite) == "" {
 			return ErrRewrite{ID: e.ID, Hops: hops}
@@ -436,7 +436,7 @@ func (s *Store) Migrate(id string, m MigrateSpec) (orig, copy *model.Entry, err 
 		case m.ToDate != "":
 			return s.place(c, model.ScopeDay, m.ToDate, "", "")
 		}
-		return fmt.Errorf("say where to migrate to: a day, a month or a collection")
+		return invalidf("say where to migrate to: a day, a month or a collection")
 	})
 }
 
@@ -446,13 +446,13 @@ func (s *Store) Migrate(id string, m MigrateSpec) (orig, copy *model.Entry, err 
 func (s *Store) Schedule(id, month, date string) (orig, copy *model.Entry, err error) {
 	return s.copyTo(id, "schedule", model.StatusScheduled, "", func(e model.Entry) error {
 		if e.Type == model.TypeNote {
-			return fmt.Errorf("cannot schedule a note: only tasks and events")
+			return invalidf("cannot schedule a note: only tasks and events")
 		}
 		if e.Status != restingStatus(e.Type) {
-			return fmt.Errorf("cannot schedule %s %s: it is %s", e.Type, e.ID, e.Status)
+			return invalidf("cannot schedule %s %s: it is %s", e.Type, e.ID, e.Status)
 		}
 		if e.Scope == model.ScopeFuture {
-			return fmt.Errorf("%s %s is already in the future log", e.Type, e.ID)
+			return invalidf("%s %s is already in the future log", e.Type, e.ID)
 		}
 		return nil
 	}, func(c *model.Entry) error {
@@ -466,10 +466,10 @@ func (s *Store) Schedule(id, month, date string) (orig, copy *model.Entry, err e
 func (s *Store) Pull(id string, toMonth bool) (orig, copy *model.Entry, err error) {
 	return s.copyTo(id, "pull", model.StatusMigrated, "", func(e model.Entry) error {
 		if e.Scope != model.ScopeFuture && e.Scope != model.ScopeMonth {
-			return fmt.Errorf("only a future-log or month-page entry can be pulled: %s is a %s entry", e.ID, e.Scope)
+			return invalidf("only a future-log or month-page entry can be pulled: %s is a %s entry", e.ID, e.Scope)
 		}
 		if e.Status != restingStatus(e.Type) {
-			return fmt.Errorf("cannot pull %s %s: it is %s", e.Type, e.ID, e.Status)
+			return invalidf("cannot pull %s %s: it is %s", e.Type, e.ID, e.Status)
 		}
 		return nil
 	}, func(c *model.Entry) error {
@@ -521,11 +521,11 @@ func (s *Store) List(f Filter) ([]model.Entry, error) {
 			return nil, err
 		}
 		if meta.Kind != model.KindBullets {
-			return nil, fmt.Errorf("collection %q holds %s, not bullets", meta.Name, meta.Kind)
+			return nil, invalidf("collection %q holds %s, not bullets", meta.Name, meta.Kind)
 		}
 		rels = []string{meta.File}
 	default:
-		return nil, fmt.Errorf("scope must be day, month, future or collection")
+		return nil, invalidf("scope must be day, month, future or collection")
 	}
 	out := []model.Entry{}
 	err := s.each(rels, func(_ string, e *model.Entry) bool {
@@ -668,10 +668,10 @@ func (s *Store) Stale(days, hops int) ([]StaleTask, error) {
 func (s *Store) Reschedule(id, month, date string) (*model.Entry, error) {
 	return s.change(id, "reschedule", func(e *model.Entry) error {
 		if e.Scope != model.ScopeFuture {
-			return fmt.Errorf("%s %s is not in the future log", e.Type, e.ID)
+			return invalidf("%s %s is not in the future log", e.Type, e.ID)
 		}
 		if e.Status != restingStatus(e.Type) {
-			return fmt.Errorf("cannot reschedule %s %s: it is %s", e.Type, e.ID, e.Status)
+			return invalidf("cannot reschedule %s %s: it is %s", e.Type, e.ID, e.Status)
 		}
 		return s.place(e, model.ScopeFuture, date, month, "")
 	})

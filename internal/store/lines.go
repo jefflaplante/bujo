@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"strings"
 	"unicode"
 
@@ -31,11 +30,11 @@ const (
 func ParseRecordLine(line string) (map[string]any, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
-		return nil, fmt.Errorf("type a record: a line of text, or key: value; key: value")
+		return nil, invalidf("type a record: a line of text, or key: value; key: value")
 	}
 	if !strings.Contains(line, ":") {
 		if len([]rune(line)) > RecordValueMax {
-			return nil, fmt.Errorf("the record is longer than %d characters", RecordValueMax)
+			return nil, invalidf("the record is longer than %d characters", RecordValueMax)
 		}
 		return map[string]any{"text": line}, nil
 	}
@@ -49,28 +48,28 @@ func ParseRecordLine(line string) (map[string]any, error) {
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
 		switch {
 		case !ok:
-			return nil, fmt.Errorf("%q has no colon: write each field as key: value, as in name: Rex; date: January 1", clipText(part, 40))
+			return nil, invalidf("%q has no colon: write each field as key: value, as in name: Rex; date: January 1", clipText(part, 40))
 		case k == "":
-			return nil, fmt.Errorf("a field has no name before its colon: write key: value")
+			return nil, invalidf("a field has no name before its colon: write key: value")
 		case len([]rune(k)) > RecordKeyMax:
-			return nil, fmt.Errorf("the field name %q is longer than %d characters", clipText(k, 40), RecordKeyMax)
+			return nil, invalidf("the field name %q is longer than %d characters", clipText(k, 40), RecordKeyMax)
 		case !validKey(k):
-			return nil, fmt.Errorf("the field name %q may hold letters, digits, spaces, - and _ only", clipText(k, 40))
+			return nil, invalidf("the field name %q may hold letters, digits, spaces, - and _ only", clipText(k, 40))
 		case v == "":
-			return nil, fmt.Errorf("the field %q has no value", k)
+			return nil, invalidf("the field %q has no value", k)
 		case len([]rune(v)) > RecordValueMax:
-			return nil, fmt.Errorf("the value of %q is longer than %d characters", k, RecordValueMax)
+			return nil, invalidf("the value of %q is longer than %d characters", k, RecordValueMax)
 		}
 		if _, dup := out[k]; dup {
-			return nil, fmt.Errorf("the field %q is given twice", k)
+			return nil, invalidf("the field %q is given twice", k)
 		}
 		out[k] = v
 		if len(out) > RecordFieldMax {
-			return nil, fmt.Errorf("a record has at most %d fields", RecordFieldMax)
+			return nil, invalidf("a record has at most %d fields", RecordFieldMax)
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("type a record: a line of text, or key: value; key: value")
+		return nil, invalidf("type a record: a line of text, or key: value; key: value")
 	}
 	return out, nil
 }

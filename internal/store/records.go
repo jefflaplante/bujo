@@ -42,11 +42,11 @@ func RecordFields(r map[string]any) map[string]any {
 func cleanRecord(fields map[string]any) (map[string]any, error) {
 	out := RecordFields(fields)
 	if len(out) == 0 {
-		return nil, fmt.Errorf("a record needs at least one field")
+		return nil, invalidf("a record needs at least one field")
 	}
 	for k := range out {
 		if strings.HasPrefix(k, "_") {
-			return nil, fmt.Errorf("the field name %q is reserved: names starting with _ are the journal's own", k)
+			return nil, invalidf("the field name %q is reserved: names starting with _ are the journal's own", k)
 		}
 	}
 	return out, nil
@@ -59,7 +59,7 @@ func (s *Store) recordsPage(name string) (*model.CollectionMeta, *model.Page, er
 		return nil, nil, err
 	}
 	if meta.Kind != model.KindRecords {
-		return nil, nil, fmt.Errorf("collection %q holds %s, not records", meta.Name, meta.Kind)
+		return nil, nil, invalidf("collection %q holds %s, not records", meta.Name, meta.Kind)
 	}
 	p, err := s.page(meta.File)
 	if err != nil {
@@ -72,7 +72,7 @@ func (s *Store) recordsPage(name string) (*model.CollectionMeta, *model.Page, er
 func findRecord(p *model.Page, id string) (int, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return -1, fmt.Errorf("a record id is required")
+		return -1, invalidf("a record id is required")
 	}
 	hit, n := -1, 0
 	for i, r := range p.Records {
@@ -87,11 +87,11 @@ func findRecord(p *model.Page, id string) (int, error) {
 	}
 	switch n {
 	case 0:
-		return -1, fmt.Errorf("no record found matching %q", id)
+		return -1, invalidf("no record found matching %q", id)
 	case 1:
 		return hit, nil
 	}
-	return -1, fmt.Errorf("ambiguous prefix %q matches %d records", id, n)
+	return -1, invalidf("ambiguous prefix %q matches %d records", id, n)
 }
 
 // AddRecord adds a freeform record to a records collection and returns it
@@ -102,7 +102,7 @@ func (s *Store) AddRecord(name string, record map[string]any) (map[string]any, e
 		return nil, err
 	}
 	if meta.Kind != model.KindRecords {
-		return nil, fmt.Errorf("collection %q holds %s: add to it with log", meta.Name, meta.Kind)
+		return nil, invalidf("collection %q holds %s: add to it with log", meta.Name, meta.Kind)
 	}
 	fields, err := cleanRecord(record)
 	if err != nil {
@@ -251,17 +251,17 @@ func RecordText(v any) string {
 func (s *Store) RenameCollection(name, to string) (*model.CollectionMeta, error) {
 	to = strings.TrimSpace(to)
 	if Slug(to) == "" {
-		return nil, fmt.Errorf("a collection name with a letter or digit is required")
+		return nil, invalidf("a collection name with a letter or digit is required")
 	}
 	if len([]rune(to)) > 80 {
-		return nil, fmt.Errorf("a collection name is at most 80 characters")
+		return nil, invalidf("a collection name is at most 80 characters")
 	}
 	meta, err := s.Collection(name)
 	if err != nil {
 		return nil, err
 	}
 	if other, err := s.Collection(to); err == nil && other.Slug != meta.Slug {
-		return nil, fmt.Errorf("collection %q already exists", other.Name)
+		return nil, invalidf("collection %q already exists", other.Name)
 	}
 	if meta.Name == to {
 		return meta, nil
@@ -284,7 +284,7 @@ func (s *Store) RenameCollection(name, to string) (*model.CollectionMeta, error)
 func (s *Store) DescribeCollection(name, description string) (*model.CollectionMeta, error) {
 	description = strings.Join(strings.Fields(description), " ")
 	if len([]rune(description)) > 300 {
-		return nil, fmt.Errorf("a description is at most 300 characters")
+		return nil, invalidf("a description is at most 300 characters")
 	}
 	meta, err := s.Collection(name)
 	if err != nil {

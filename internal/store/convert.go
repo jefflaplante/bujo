@@ -61,7 +61,7 @@ func (s *Store) ConvertToTrackers(name string, o ConvertOptions) (*ConvertPlan, 
 		return nil, err
 	}
 	if meta.Kind != model.KindRecords {
-		return nil, fmt.Errorf("collection %q holds %s: only a records collection can be converted", meta.Name, meta.Kind)
+		return nil, invalidf("collection %q holds %s: only a records collection can be converted", meta.Name, meta.Kind)
 	}
 	page, err := s.CollectionPage(meta)
 	if err != nil {
@@ -69,7 +69,7 @@ func (s *Store) ConvertToTrackers(name string, o ConvertOptions) (*ConvertPlan, 
 	}
 	recs := page.Records
 	if len(recs) == 0 {
-		return nil, fmt.Errorf("collection %q has no records to convert", meta.Name)
+		return nil, invalidf("collection %q has no records to convert", meta.Name)
 	}
 	keys := recordKeys(recs)
 	nameField, err := pickField(recs, keys, o.NameField, "--name-field", func(f string) bool {
@@ -86,7 +86,7 @@ func (s *Store) ConvertToTrackers(name string, o ConvertOptions) (*ConvertPlan, 
 	datesField := o.DatesField
 	if datesField != "" {
 		if !hasKey(keys, datesField) {
-			return nil, fmt.Errorf("no record has the field %q; the records' fields are: %s", datesField, strings.Join(keys, ", "))
+			return nil, invalidf("no record has the field %q; the records' fields are: %s", datesField, strings.Join(keys, ", "))
 		}
 	} else {
 		var found []string
@@ -103,7 +103,7 @@ func (s *Store) ConvertToTrackers(name string, o ConvertOptions) (*ConvertPlan, 
 		case 1:
 			datesField = found[0]
 		default:
-			return nil, fmt.Errorf("more than one field holds days (%s): say which with --dates-field", strings.Join(found, ", "))
+			return nil, invalidf("more than one field holds days (%s): say which with --dates-field", strings.Join(found, ", "))
 		}
 	}
 
@@ -143,12 +143,12 @@ func (s *Store) ConvertToTrackers(name string, o ConvertOptions) (*ConvertPlan, 
 	for _, key := range order {
 		t := byName[key]
 		if Slug(t.Name) == "" {
-			return nil, fmt.Errorf("the record name %q has no letter or digit to name a tracker", t.Name)
+			return nil, invalidf("the record name %q has no letter or digit to name a tracker", t.Name)
 		}
 		var have map[string]bool
 		if c, err := s.Collection(t.Name); err == nil {
 			if c.Kind != model.KindTracker {
-				return nil, fmt.Errorf("%q is already a %s collection: rename one of them first", c.Name, c.Kind)
+				return nil, invalidf("%q is already a %s collection: rename one of them first", c.Name, c.Kind)
 			}
 			t.Exists = true
 			t.Name = c.Name
@@ -246,10 +246,10 @@ func field(r map[string]any, f string) any {
 func pickField(recs []map[string]any, keys []string, given, flag string, suits func(string) bool, guesses []string) (string, error) {
 	if given != "" {
 		if !hasKey(keys, given) {
-			return "", fmt.Errorf("no record has the field %q; the records' fields are: %s", given, strings.Join(keys, ", "))
+			return "", invalidf("no record has the field %q; the records' fields are: %s", given, strings.Join(keys, ", "))
 		}
 		if !suits(given) {
-			return "", fmt.Errorf("the field %q is not a non-empty text in every record", given)
+			return "", invalidf("the field %q is not a non-empty text in every record", given)
 		}
 		return given, nil
 	}
@@ -258,7 +258,7 @@ func pickField(recs []map[string]any, keys []string, given, flag string, suits f
 			return g, nil
 		}
 	}
-	return "", fmt.Errorf("cannot tell which field names each habit; the records' fields are: %s. Say which with %s",
+	return "", invalidf("cannot tell which field names each habit; the records' fields are: %s. Say which with %s",
 		strings.Join(keys, ", "), flag)
 }
 

@@ -19,7 +19,7 @@ import (
 func Init(dir string) ([]string, error) {
 	s := New(dir)
 	if s.IsInitialized() {
-		return nil, fmt.Errorf("bujo already initialized at %s", dir)
+		return nil, invalidf("bujo already initialized at %s", dir)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating directory %s: %w", dir, err)
@@ -191,7 +191,7 @@ func (s *Store) Upgrade() (*UpgradeReport, error) {
 
 func (s *Store) upgradeLayout() (*UpgradeReport, error) {
 	if !s.IsInitialized() {
-		return nil, fmt.Errorf("no bujo journal in %s: run `bujo init`", s.Dir)
+		return nil, invalidf("no bujo journal in %s: run `bujo init`", s.Dir)
 	}
 	s.reset()
 	cfg, err := s.LoadConfig()
