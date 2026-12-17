@@ -311,3 +311,86 @@ func TestShortcutsInvalidTimezoneNoError(t *testing.T) {
 		t.Fatalf("ExportAll with invalid timezone: %v", err)
 	}
 }
+
+// TestShortcutsRotateAcrossBoundaries: a vault last exported on an earlier
+// day has all three links left stale. The next export, run after the clock
+// has crossed a day, ISO-week or month boundary, re-points each link at the
+// current day/week/month file. WEEK.md and MONTH.md cross only on their own
+// boundaries; TODAY.md on every one.
+func TestShortcutsRotateAcrossBoundaries(t *testing.T) {
+	// Sunday 2026-12-13 is ISO week 50; Monday 2026-12-14 starts week 51.
+	// 2027-01-01 is a Friday in ISO week 53 of 2026.
+	cases := []struct {
+		name string
+		// The clock the vault was last exported at.
+		was time.Time
+		// The clock at the next export.
+		now time.Time
+		// Which links must have moved.
+		moved map[string]bool
+	}{
+		{name: "new day, same week and month",
+			was:   time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC),
+			now:   time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC),
+			moved: map[string]bool{"TODAY.md": true}},
+		{name: "ISO week boundary",
+			was:   time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), // Sun, W50
+			now:   time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC), // Mon, W51
+			moved: map[string]bool{"TODAY.md": true, "WEEK.md": true}},
+		{name: "month boundary",
+			was:   time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC),
+			now:   time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC),
+			moved: map[string]bool{"TODAY.md": true, "MONTH.md": true}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, vault := shortcutSetup(t)
+			// Log an entry on every day the test will point at, so each
+			// target file exists and the missing-target safety is not
+			// what keeps a link in place.
+			for _, d := range []time.Time{tc.was, tc.now} {
+				if _, err := s.Add(store.AddSpec{Text: "Task " + d.Format("2006-01-02"), Date: d.Format("2006-01-02")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// First export at the earlier clock: leaves the links there.
+			s.Now = func() time.Time { return tc.was }
+			if err := New(s, vault).ExportAll(); err != nil {
+				t.Fatal(err)
+			}
+			stale := map[string]string{}
+			for _, n := range []string{"TODAY.md", "WEEK.md", "MONTH.md"} {
+				stale[n] = linkTarget(t, vault, n)
+			}
+
+			// Next export after the clock has moved on.
+			s.Now = func() time.Time { return tc.now }
+			if err := New(s, vault).ExportAll(); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{}
+			todayT, weekT, monthT := shortcutTargets(t, s)
+			want["TODAY.md"], want["WEEK.md"], want["MONTH.md"] = todayT, weekT, monthT
+
+			for _, n := range []string{"TODAY.md", "WEEK.md", "MONTH.md"} {
+				got := linkTarget(t, vault, n)
+				if got != want[n] {
+					t.Errorf("%s → %q, want %q (was %q)", n, got, want[n], stale[n])
+				}
+				if moved := stale[n] != got; moved != tc.moved[n] {
+					t.Errorf("%s moved = %v (was %q, now %q), want %v", n, moved, stale[n], got, tc.moved[n])
+				}
+				// The link must resolve to a real exported page.
+				if _, err := os.Stat(filepath.Join(vault, n)); err != nil {
+					t.Errorf("%s does not resolve: %v", n, err)
+				}
+				// The atomic swap leaves no temporary link behind.
+				if _, err := os.Lstat(filepath.Join(vault, n+".tmp")); !os.IsNotExist(err) {
+					t.Errorf("%s.tmp left behind (err %v)", n, err)
+				}
+			}
+		})
+	}
+}
