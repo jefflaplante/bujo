@@ -1,0 +1,175 @@
+{
+  "ok": true,
+  "root": {
+    "actions": [
+      {
+        "effect": "keep",
+        "icon": "bujo-done",
+        "id": "done",
+        "label": "Done",
+        "pending_icon": "bujo-done",
+        "plugin": {
+          "args": {
+            "id": "{{item.ref}}"
+          },
+          "tool": "complete"
+        },
+        "tone": "ok"
+      },
+      {
+        "effect": "keep",
+        "icon": "bujo-migrated",
+        "id": "rewrite",
+        "input": {
+          "placeholder": "Write the task out again to keep it"
+        },
+        "label": "Rewrite",
+        "pending_icon": "bujo-migrated",
+        "plugin": {
+          "args": {
+            "id": "{{item.ref}}",
+            "rewrite": "{{input.text}}",
+            "to": "tomorrow"
+          },
+          "tool": "migrate"
+        },
+        "tone": "warn"
+      },
+      {
+        "effect": "keep",
+        "icon": "bujo-scheduled",
+        "id": "later",
+        "label": "Later",
+        "options": [
+          {
+            "args": {
+              "date": "2026-12-22"
+            },
+            "label": "Next week"
+          },
+          {
+            "args": {
+              "month": "2027-01"
+            },
+            "label": "January"
+          },
+          {
+            "args": {
+              "month": "2027-02"
+            },
+            "label": "February"
+          },
+          {
+            "args": {
+              "month": "2027-03"
+            },
+            "label": "March"
+          },
+          {
+            "args": {},
+            "label": "Someday"
+          }
+        ],
+        "pending_icon": "bujo-scheduled",
+        "plugin": {
+          "args": {
+            "id": "{{item.ref}}"
+          },
+          "tool": "schedule"
+        },
+        "tone": "accent"
+      },
+      {
+        "effect": "keep",
+        "icon": "bujo-struck",
+        "id": "strike",
+        "label": "Strike",
+        "pending_icon": "bujo-struck",
+        "plugin": {
+          "args": {
+            "id": "{{item.ref}}"
+          },
+          "tool": "cancel"
+        },
+        "tone": "muted"
+      },
+      {
+        "effect": "keep",
+        "icon": "bujo-priority",
+        "id": "priority",
+        "label": "Priority",
+        "plugin": {
+          "args": {
+            "id": "{{item.ref}}",
+            "signifier": "priority"
+          },
+          "tool": "signify"
+        },
+        "tone": "neutral"
+      },
+      {
+        "effect": "keep",
+        "icon": "bujo-inspiration",
+        "id": "inspiration",
+        "label": "Inspiration",
+        "plugin": {
+          "args": {
+            "id": "{{item.ref}}",
+            "signifier": "inspiration"
+          },
+          "tool": "signify"
+        },
+        "tone": "neutral"
+      },
+      {
+        "effect": "keep",
+        "icon": "bujo-explore",
+        "id": "explore",
+        "label": "Explore",
+        "plugin": {
+          "args": {
+            "id": "{{item.ref}}",
+            "signifier": "explore"
+          },
+          "tool": "signify"
+        },
+        "tone": "neutral"
+      }
+    ],
+    "empty": "Nothing is being put off",
+    "id": "bujo-stale",
+    "items": [
+      {
+        "badge": "3×",
+        "detail": "**Replace the hallway bulb**\n\n- task, open, on today\n- First logged Dec 15. Moved Dec 15, Dec 15, Dec 15.\n- Id: `id000001`\n",
+        "icon": "bujo-task",
+        "id": "id000001",
+        "leading": [
+          "done"
+        ],
+        "ref": "id000001",
+        "subtitle": "Open 0 days · on today",
+        "tap": "done",
+        "title": "Replace the hallway bulb",
+        "trailing": [
+          "rewrite",
+          "later",
+          "strike"
+        ]
+      }
+    ],
+    "max_rows": 12,
+    "menu": [
+      "priority",
+      "inspiration",
+      "explore"
+    ],
+    "slider": [
+      "done",
+      "later",
+      "strike"
+    ],
+    "type": "list"
+  },
+  "title": "Stale · 1 to face"
+}

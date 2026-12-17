@@ -1,0 +1,754 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "style": "caption",
+        "type": "text",
+        "value": "Before the day starts: read yesterday, then choose what today is for."
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Carried from earlier days"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-done",
+            "id": "done",
+            "label": "Done",
+            "pending_icon": "bujo-done",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "complete"
+            },
+            "tone": "ok"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "today",
+            "label": "Today",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "today"
+              },
+              "tool": "migrate"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-scheduled",
+            "id": "later",
+            "label": "Later",
+            "options": [
+              {
+                "args": {
+                  "date": "2026-12-22"
+                },
+                "label": "Next week"
+              },
+              {
+                "args": {
+                  "month": "2027-01"
+                },
+                "label": "January"
+              },
+              {
+                "args": {
+                  "month": "2027-02"
+                },
+                "label": "February"
+              },
+              {
+                "args": {
+                  "month": "2027-03"
+                },
+                "label": "March"
+              },
+              {
+                "args": {},
+                "label": "Someday"
+              }
+            ],
+            "pending_icon": "bujo-scheduled",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "schedule"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "id": "bujo-ritual-carried",
+        "items": [
+          {
+            "detail": "**Book the dentist**\n\n- task, open, on Dec 14\n- Id: `id000001`\n",
+            "icon": "bujo-task",
+            "id": "id000001",
+            "leading": [
+              "today",
+              "done"
+            ],
+            "ref": "id000001",
+            "subtitle": "Open since Dec 14",
+            "tap": "today",
+            "title": "Book the dentist",
+            "trailing": [
+              "later",
+              "strike"
+            ]
+          },
+          {
+            "detail": "**Renew car registration**\n\n- task, open, on Nov 20\n- Id: `id000002`\n",
+            "icon": "bujo-task",
+            "id": "id000002",
+            "leading": [
+              "today",
+              "done"
+            ],
+            "ref": "id000002",
+            "subtitle": "Open since Nov 20",
+            "tap": "today",
+            "title": "Renew car registration",
+            "trailing": [
+              "later",
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 12,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "done",
+          "today",
+          "later",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Due from the future log"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "pull",
+            "label": "Today",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "today"
+              },
+              "tool": "pull"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "id": "bujo-ritual-due",
+        "items": [
+          {
+            "detail": "**Renew the Acme certificate**\n\n- task, open, on Dec 15\n- Id: `id000003`\n",
+            "icon": "bujo-task",
+            "id": "id000003",
+            "leading": [
+              "pull"
+            ],
+            "ref": "id000003",
+            "subtitle": "Future log · Dec 15",
+            "tap": "pull",
+            "title": "Renew the Acme certificate",
+            "trailing": [
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 12,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "pull",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "This month, not yet on a day"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "pull",
+            "label": "Today",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "today"
+              },
+              "tool": "pull"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "id": "bujo-ritual-month",
+        "items": [
+          {
+            "detail": "**Plan the January trip**\n\n- task, open, on December\n- Id: `id000004`\n",
+            "icon": "bujo-task",
+            "id": "id000004",
+            "leading": [
+              "pull"
+            ],
+            "ref": "id000004",
+            "subtitle": "Monthly log",
+            "tap": "pull",
+            "title": "Plan the January trip",
+            "trailing": [
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 8,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "pull",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Today so far"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-done",
+            "id": "done",
+            "label": "Done",
+            "pending_icon": "bujo-done",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "complete"
+            },
+            "tone": "ok"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-task",
+            "id": "reopen",
+            "label": "Reopen",
+            "pending_icon": "bujo-task",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "reopen"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "tomorrow",
+            "label": "Tomorrow",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "tomorrow"
+              },
+              "tool": "migrate"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "rewrite",
+            "input": {
+              "placeholder": "Write the task out again to keep it"
+            },
+            "label": "Rewrite",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "rewrite": "{{input.text}}",
+                "to": "tomorrow"
+              },
+              "tool": "migrate"
+            },
+            "tone": "warn"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-scheduled",
+            "id": "later",
+            "label": "Later",
+            "options": [
+              {
+                "args": {
+                  "date": "2026-12-22"
+                },
+                "label": "Next week"
+              },
+              {
+                "args": {
+                  "month": "2027-01"
+                },
+                "label": "January"
+              },
+              {
+                "args": {
+                  "month": "2027-02"
+                },
+                "label": "February"
+              },
+              {
+                "args": {
+                  "month": "2027-03"
+                },
+                "label": "March"
+              },
+              {
+                "args": {},
+                "label": "Someday"
+              }
+            ],
+            "pending_icon": "bujo-scheduled",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "schedule"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-task",
+            "id": "task",
+            "label": "Make task",
+            "pending_icon": "bujo-task",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "type": "task"
+              },
+              "tool": "edit"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "compose": {
+          "placeholder": "Add to today",
+          "plugin": {
+            "args": {
+              "text": "{{input.text}}"
+            },
+            "tool": "log"
+          }
+        },
+        "empty": "Nothing on today yet",
+        "id": "bujo-ritual-today",
+        "items": [
+          {
+            "badge": "3×",
+            "detail": "**Replace the hallway bulb**\n\n- task, open, on today\n- First logged Dec 15. Moved Dec 15, Dec 15, Dec 15.\n- Id: `id000005`\n",
+            "icon": "bujo-task",
+            "id": "id000005",
+            "leading": [
+              "done"
+            ],
+            "ref": "id000005",
+            "tap": "done",
+            "title": "Replace the hallway bulb",
+            "trailing": [
+              "rewrite",
+              "later",
+              "strike"
+            ]
+          },
+          {
+            "detail": "**Draft the capacity plan**\n\n- task, open, on today\n- Priority\n- Tags: ops\n- Id: `id000006`\n",
+            "icon": "bujo-task",
+            "id": "id000006",
+            "leading": [
+              "done"
+            ],
+            "ref": "id000006",
+            "signifiers": [
+              "bujo-priority"
+            ],
+            "subtitle": "#ops",
+            "tap": "done",
+            "title": "Draft the capacity plan",
+            "trailing": [
+              "tomorrow",
+              "later",
+              "strike"
+            ]
+          },
+          {
+            "detail": "**Outline the sections**\n\n- task, open, on today\n- Id: `id000007`\n",
+            "icon": "bujo-task",
+            "id": "id000007",
+            "indent": 1,
+            "leading": [
+              "done"
+            ],
+            "ref": "id000007",
+            "tap": "done",
+            "title": "Outline the sections",
+            "trailing": [
+              "tomorrow",
+              "later",
+              "strike"
+            ]
+          },
+          {
+            "detail": "**Order printer paper**\n\n- task, open, on today\n- Id: `id000008`\n",
+            "icon": "bujo-task",
+            "id": "id000008",
+            "leading": [
+              "done"
+            ],
+            "ref": "id000008",
+            "tap": "done",
+            "title": "Order printer paper",
+            "trailing": [
+              "tomorrow",
+              "later",
+              "strike"
+            ]
+          },
+          {
+            "detail": "**Call Acme about the invoice**\n\n- task, completed, on today\n- Id: `id000009`\n",
+            "icon": "bujo-done",
+            "id": "id000009",
+            "leading": [
+              "reopen"
+            ],
+            "menu": [],
+            "ref": "id000009",
+            "tap": "reopen",
+            "title": "Call Acme about the invoice",
+            "tone": "muted",
+            "trailing": []
+          },
+          {
+            "detail": "**Standup**\n\n- event, logged, on today\n- Time: 09:30\n- Id: `id000010`\n",
+            "icon": "bujo-event",
+            "id": "id000010",
+            "leading": [],
+            "meta": "09:30",
+            "ref": "id000010",
+            "title": "Standup",
+            "trailing": [
+              "tomorrow",
+              "strike"
+            ]
+          },
+          {
+            "detail": "**Paint colour is on the tin in the shed**\n\n- note, logged, on today\n- Id: `id000011`\n",
+            "icon": "bujo-note",
+            "id": "id000011",
+            "leading": [],
+            "ref": "id000011",
+            "title": "Paint colour is on the tin in the shed",
+            "trailing": [
+              "task",
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 12,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "done",
+          "tomorrow",
+          "later",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "action_id": "day-set",
+        "label": "Day is set",
+        "plugin": {
+          "args": {
+            "kind": "morning"
+          },
+          "tool": "review_close"
+        },
+        "type": "action"
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "Morning · Tue Dec 15"
+}

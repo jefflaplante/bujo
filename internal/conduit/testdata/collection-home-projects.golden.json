@@ -1,0 +1,308 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "style": "label",
+        "type": "text",
+        "value": "1 open · 0 done"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-done",
+            "id": "done",
+            "label": "Done",
+            "pending_icon": "bujo-done",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "complete"
+            },
+            "tone": "ok"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "today",
+            "label": "Today",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "today"
+              },
+              "tool": "migrate"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-scheduled",
+            "id": "later",
+            "label": "Later",
+            "options": [
+              {
+                "args": {
+                  "date": "2026-12-22"
+                },
+                "label": "Next week"
+              },
+              {
+                "args": {
+                  "month": "2027-01"
+                },
+                "label": "January"
+              },
+              {
+                "args": {
+                  "month": "2027-02"
+                },
+                "label": "February"
+              },
+              {
+                "args": {
+                  "month": "2027-03"
+                },
+                "label": "March"
+              },
+              {
+                "args": {},
+                "label": "Someday"
+              }
+            ],
+            "pending_icon": "bujo-scheduled",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "schedule"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "edit",
+            "input": {
+              "placeholder": "Edit the entry"
+            },
+            "label": "Edit",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "text": "{{input.text}}"
+              },
+              "tool": "edit"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "compose": {
+          "placeholder": "Add to Home projects:  . task   o event   - note",
+          "plugin": {
+            "args": {
+              "collection": "home-projects",
+              "text": "{{input.text}}"
+            },
+            "tool": "log"
+          }
+        },
+        "empty": "Nothing on this page yet",
+        "id": "bujo-col-home-projects",
+        "items": [
+          {
+            "detail": "**Seal the deck**\n\n- task, open, on Home projects\n- Id: `id000001`\n",
+            "icon": "bujo-task",
+            "id": "id000001",
+            "input_text": "Seal the deck",
+            "leading": [
+              "done"
+            ],
+            "ref": "id000001",
+            "tap": "done",
+            "title": "Seal the deck",
+            "trailing": [
+              "today",
+              "later",
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 50,
+        "menu": [
+          "edit",
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "done",
+          "today",
+          "later",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "This collection"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "rename",
+            "input": {
+              "placeholder": "The collection's new name"
+            },
+            "label": "Rename",
+            "plugin": {
+              "args": {
+                "name": "{{item.ref}}",
+                "to": "{{input.text}}"
+              },
+              "tool": "collection_rename"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "describe",
+            "input": {
+              "placeholder": "What this collection is for"
+            },
+            "label": "Edit description",
+            "plugin": {
+              "args": {
+                "description": "{{input.text}}",
+                "name": "{{item.ref}}"
+              },
+              "tool": "collection_describe"
+            },
+            "tone": "accent"
+          },
+          {
+            "confirm": "Delete Home projects and everything in it? The journal's git history keeps it, so it can be brought back from there.",
+            "effect": "keep",
+            "icon": "trash",
+            "id": "delete",
+            "label": "Delete",
+            "plugin": {
+              "args": {
+                "name": "{{item.ref}}"
+              },
+              "tool": "collection_delete"
+            },
+            "tone": "crit"
+          }
+        ],
+        "id": "bujo-col-manage",
+        "items": [
+          {
+            "icon": "edit",
+            "id": "rename",
+            "input_text": "Home projects",
+            "leading": [],
+            "menu": [],
+            "ref": "home-projects",
+            "subtitle": "Home projects",
+            "tap": "rename",
+            "title": "Rename",
+            "trailing": []
+          },
+          {
+            "icon": "edit",
+            "id": "describe",
+            "leading": [],
+            "menu": [],
+            "ref": "home-projects",
+            "subtitle": "No description yet",
+            "tap": "describe",
+            "title": "Edit description",
+            "trailing": []
+          },
+          {
+            "icon": "trash",
+            "id": "delete",
+            "leading": [],
+            "menu": [],
+            "ref": "home-projects",
+            "subtitle": "Kept in the journal's git history",
+            "tap": "delete",
+            "title": "Delete collection",
+            "tone": "crit",
+            "trailing": []
+          }
+        ],
+        "max_rows": 3,
+        "type": "list"
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "Home projects"
+}

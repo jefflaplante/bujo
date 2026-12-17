@@ -1,0 +1,355 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Last 15 days · tap a day to fill it"
+      },
+      {
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "trk.walk-rex.2026-12-01",
+            "label": "1",
+            "plugin": {
+              "args": {
+                "date": "2026-12-01",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-02",
+            "label": "2",
+            "plugin": {
+              "args": {
+                "date": "2026-12-02",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-03",
+            "label": "3",
+            "plugin": {
+              "args": {
+                "date": "2026-12-03",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-04",
+            "label": "4",
+            "plugin": {
+              "args": {
+                "date": "2026-12-04",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-05",
+            "label": "5",
+            "plugin": {
+              "args": {
+                "date": "2026-12-05",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-06",
+            "label": "6",
+            "plugin": {
+              "args": {
+                "date": "2026-12-06",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-07",
+            "label": "7",
+            "plugin": {
+              "args": {
+                "date": "2026-12-07",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-08",
+            "label": "8",
+            "plugin": {
+              "args": {
+                "date": "2026-12-08",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-09",
+            "label": "9",
+            "plugin": {
+              "args": {
+                "date": "2026-12-09",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-10",
+            "label": "10",
+            "plugin": {
+              "args": {
+                "date": "2026-12-10",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-11",
+            "label": "11",
+            "plugin": {
+              "args": {
+                "date": "2026-12-11",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-12",
+            "label": "12",
+            "plugin": {
+              "args": {
+                "date": "2026-12-12",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-13",
+            "label": "13",
+            "plugin": {
+              "args": {
+                "date": "2026-12-13",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-14",
+            "label": "14",
+            "on": true,
+            "plugin": {
+              "args": {
+                "date": "2026-12-14",
+                "on": false,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-15",
+            "label": "15",
+            "plugin": {
+              "args": {
+                "date": "2026-12-15",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "tone": "accent",
+            "type": "action"
+          }
+        ],
+        "gap": 4,
+        "type": "stack"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "1 day marked"
+      },
+      {
+        "empty": "Not marked yet",
+        "id": "bujo-trk-walk-rex",
+        "items": [
+          {
+            "badge": "1",
+            "icon": "check",
+            "id": "m2026-12",
+            "leading": [],
+            "menu": [],
+            "subtitle": "14",
+            "title": "December 2026",
+            "trailing": []
+          }
+        ],
+        "max_rows": 50,
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "This collection"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "rename",
+            "input": {
+              "placeholder": "The collection's new name"
+            },
+            "label": "Rename",
+            "plugin": {
+              "args": {
+                "name": "{{item.ref}}",
+                "to": "{{input.text}}"
+              },
+              "tool": "collection_rename"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "describe",
+            "input": {
+              "placeholder": "What this collection is for"
+            },
+            "label": "Edit description",
+            "plugin": {
+              "args": {
+                "description": "{{input.text}}",
+                "name": "{{item.ref}}"
+              },
+              "tool": "collection_describe"
+            },
+            "tone": "accent"
+          },
+          {
+            "confirm": "Delete Walk Rex and everything in it? The journal's git history keeps it, so it can be brought back from there.",
+            "effect": "keep",
+            "icon": "trash",
+            "id": "delete",
+            "label": "Delete",
+            "plugin": {
+              "args": {
+                "name": "{{item.ref}}"
+              },
+              "tool": "collection_delete"
+            },
+            "tone": "crit"
+          }
+        ],
+        "id": "bujo-col-manage",
+        "items": [
+          {
+            "icon": "edit",
+            "id": "rename",
+            "input_text": "Walk Rex",
+            "leading": [],
+            "menu": [],
+            "ref": "walk-rex",
+            "subtitle": "Walk Rex",
+            "tap": "rename",
+            "title": "Rename",
+            "trailing": []
+          },
+          {
+            "icon": "edit",
+            "id": "describe",
+            "leading": [],
+            "menu": [],
+            "ref": "walk-rex",
+            "subtitle": "No description yet",
+            "tap": "describe",
+            "title": "Edit description",
+            "trailing": []
+          },
+          {
+            "icon": "trash",
+            "id": "delete",
+            "leading": [],
+            "menu": [],
+            "ref": "walk-rex",
+            "subtitle": "Kept in the journal's git history",
+            "tap": "delete",
+            "title": "Delete collection",
+            "tone": "crit",
+            "trailing": []
+          }
+        ],
+        "max_rows": 3,
+        "type": "list"
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "Walk Rex"
+}

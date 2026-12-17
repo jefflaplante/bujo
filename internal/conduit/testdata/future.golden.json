@@ -1,0 +1,393 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "style": "label",
+        "type": "text",
+        "value": "DEC"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "pullmonth",
+            "label": "December",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "month"
+              },
+              "tool": "pull"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-scheduled",
+            "id": "push",
+            "label": "Push a month",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "month": "+1"
+              },
+              "tool": "schedule"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "id": "bujo-future-2026-12",
+        "items": [
+          {
+            "detail": "**Renew the Acme certificate**\n\n- task, open, on Dec 15\n- Id: `id000001`\n",
+            "icon": "bujo-task",
+            "id": "id000001",
+            "leading": [
+              "pullmonth"
+            ],
+            "meta": "15",
+            "ref": "id000001",
+            "title": "Renew the Acme certificate",
+            "trailing": [
+              "push",
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 8,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "pullmonth",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "JAN 2027"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "pullmonth",
+            "label": "December",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "month"
+              },
+              "tool": "pull"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-scheduled",
+            "id": "push",
+            "label": "Push a month",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "month": "+1"
+              },
+              "tool": "schedule"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "id": "bujo-future-2027-01",
+        "items": [
+          {
+            "detail": "**Trip to the coast**\n\n- task, open, on Jan\n- Id: `id000002`\n",
+            "icon": "bujo-task",
+            "id": "id000002",
+            "leading": [
+              "pullmonth"
+            ],
+            "ref": "id000002",
+            "title": "Trip to the coast",
+            "trailing": [
+              "push",
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 8,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "pullmonth",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Someday, no month"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "pullmonth",
+            "label": "December",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "month"
+              },
+              "tool": "pull"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-scheduled",
+            "id": "push",
+            "label": "Push a month",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "month": "+1"
+              },
+              "tool": "schedule"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "id": "bujo-future-someday",
+        "items": [
+          {
+            "detail": "**Learn to sharpen knives**\n\n- task, open, on someday\n- Id: `id000003`\n",
+            "icon": "bujo-task",
+            "id": "id000003",
+            "leading": [
+              "pullmonth"
+            ],
+            "ref": "id000003",
+            "title": "Learn to sharpen knives",
+            "trailing": [
+              "push",
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 8,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "pullmonth",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "compose": {
+          "placeholder": "Someday…",
+          "plugin": {
+            "args": {
+              "text": "{{input.text}}"
+            },
+            "tool": "future_add"
+          }
+        },
+        "id": "bujo-future-add",
+        "items": [],
+        "max_rows": 12,
+        "type": "list"
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "Future log · 3"
+}

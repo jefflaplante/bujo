@@ -1,0 +1,245 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "style": "title",
+        "type": "text",
+        "value": "Ship the journal"
+      },
+      {
+        "style": "caption",
+        "type": "text",
+        "value": "Focus: fewer open loops"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Coming up"
+      },
+      {
+        "id": "bujo-month-days",
+        "items": [
+          {
+            "detail": "**Standup**\n\n- event, logged, on today\n- Time: 09:30\n- Id: `id000001`\n",
+            "icon": "bujo-event",
+            "id": "id000001",
+            "leading": [],
+            "menu": [],
+            "meta": "Tue 15 · 09:30",
+            "ref": "id000001",
+            "title": "Standup",
+            "trailing": []
+          },
+          {
+            "detail": "**Team dinner**\n\n- event, logged, on Dec 18\n- Id: `id000002`\n",
+            "icon": "bujo-event",
+            "id": "id000002",
+            "leading": [],
+            "menu": [],
+            "meta": "Fri 18",
+            "ref": "id000002",
+            "title": "Team dinner",
+            "trailing": []
+          }
+        ],
+        "max_rows": 8,
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Task page · 1 open · 0 done"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "bujo-done",
+            "id": "done",
+            "label": "Done",
+            "pending_icon": "bujo-done",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "complete"
+            },
+            "tone": "ok"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-migrated",
+            "id": "pull",
+            "label": "Today",
+            "pending_icon": "bujo-migrated",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "to": "today"
+              },
+              "tool": "pull"
+            },
+            "tone": "info"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-scheduled",
+            "id": "later",
+            "label": "Later",
+            "options": [
+              {
+                "args": {
+                  "date": "2026-12-22"
+                },
+                "label": "Next week"
+              },
+              {
+                "args": {
+                  "month": "2027-01"
+                },
+                "label": "January"
+              },
+              {
+                "args": {
+                  "month": "2027-02"
+                },
+                "label": "February"
+              },
+              {
+                "args": {
+                  "month": "2027-03"
+                },
+                "label": "March"
+              },
+              {
+                "args": {},
+                "label": "Someday"
+              }
+            ],
+            "pending_icon": "bujo-scheduled",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "schedule"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-struck",
+            "id": "strike",
+            "label": "Strike",
+            "pending_icon": "bujo-struck",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}"
+              },
+              "tool": "cancel"
+            },
+            "tone": "muted"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-priority",
+            "id": "priority",
+            "label": "Priority",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "priority"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-inspiration",
+            "id": "inspiration",
+            "label": "Inspiration",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "inspiration"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          },
+          {
+            "effect": "keep",
+            "icon": "bujo-explore",
+            "id": "explore",
+            "label": "Explore",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "signifier": "explore"
+              },
+              "tool": "signify"
+            },
+            "tone": "neutral"
+          }
+        ],
+        "compose": {
+          "placeholder": "Add to December",
+          "plugin": {
+            "args": {
+              "scope": "month",
+              "text": "{{input.text}}"
+            },
+            "tool": "log"
+          }
+        },
+        "empty": "Nothing on this month's task page",
+        "id": "bujo-month-tasks",
+        "items": [
+          {
+            "detail": "**Plan the January trip**\n\n- task, open, on December\n- Id: `id000003`\n",
+            "icon": "bujo-task",
+            "id": "id000003",
+            "leading": [
+              "done"
+            ],
+            "ref": "id000003",
+            "tap": "done",
+            "title": "Plan the January trip",
+            "trailing": [
+              "pull",
+              "later",
+              "strike"
+            ]
+          }
+        ],
+        "max_rows": 20,
+        "menu": [
+          "priority",
+          "inspiration",
+          "explore"
+        ],
+        "slider": [
+          "done",
+          "pull",
+          "later",
+          "strike"
+        ],
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Goals"
+      },
+      {
+        "type": "markdown",
+        "value": "- Finish the bujo tool\n- Read two books\n"
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "December 2026"
+}

@@ -1,0 +1,187 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "style": "caption",
+        "type": "text",
+        "value": "Family and friends birthdays"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "1 record"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "edit",
+            "input": {
+              "placeholder": "key: value; key: value"
+            },
+            "label": "Edit",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "line": "{{input.text}}",
+                "name": "birthdays"
+              },
+              "tool": "collection_record_edit"
+            },
+            "tone": "accent"
+          },
+          {
+            "confirm": "Remove this record? It leaves the collection; the journal's git history keeps it.",
+            "effect": "remove",
+            "icon": "trash",
+            "id": "remove",
+            "label": "Remove",
+            "plugin": {
+              "args": {
+                "id": "{{item.ref}}",
+                "name": "birthdays"
+              },
+              "tool": "collection_record_remove"
+            },
+            "tone": "crit"
+          }
+        ],
+        "compose": {
+          "placeholder": "Add to Birthdays: key: value; key: value",
+          "plugin": {
+            "args": {
+              "line": "{{input.text}}",
+              "name": "birthdays"
+            },
+            "tool": "collection_add"
+          }
+        },
+        "empty": "No records yet",
+        "id": "bujo-rec-birthdays",
+        "items": [
+          {
+            "icon": "bujo-note",
+            "id": "r-id000001",
+            "input_text": "date: January 1; name: Rex",
+            "leading": [
+              "edit"
+            ],
+            "menu": [],
+            "ref": "id000001",
+            "subtitle": "date: January 1",
+            "title": "Rex",
+            "trailing": [
+              "remove"
+            ]
+          }
+        ],
+        "max_rows": 50,
+        "type": "list"
+      },
+      {
+        "style": "label",
+        "type": "text",
+        "value": "This collection"
+      },
+      {
+        "actions": [
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "rename",
+            "input": {
+              "placeholder": "The collection's new name"
+            },
+            "label": "Rename",
+            "plugin": {
+              "args": {
+                "name": "{{item.ref}}",
+                "to": "{{input.text}}"
+              },
+              "tool": "collection_rename"
+            },
+            "tone": "accent"
+          },
+          {
+            "effect": "keep",
+            "icon": "edit",
+            "id": "describe",
+            "input": {
+              "placeholder": "What this collection is for"
+            },
+            "label": "Edit description",
+            "plugin": {
+              "args": {
+                "description": "{{input.text}}",
+                "name": "{{item.ref}}"
+              },
+              "tool": "collection_describe"
+            },
+            "tone": "accent"
+          },
+          {
+            "confirm": "Delete Birthdays and everything in it? The journal's git history keeps it, so it can be brought back from there.",
+            "effect": "keep",
+            "icon": "trash",
+            "id": "delete",
+            "label": "Delete",
+            "plugin": {
+              "args": {
+                "name": "{{item.ref}}"
+              },
+              "tool": "collection_delete"
+            },
+            "tone": "crit"
+          }
+        ],
+        "id": "bujo-col-manage",
+        "items": [
+          {
+            "icon": "edit",
+            "id": "rename",
+            "input_text": "Birthdays",
+            "leading": [],
+            "menu": [],
+            "ref": "birthdays",
+            "subtitle": "Birthdays",
+            "tap": "rename",
+            "title": "Rename",
+            "trailing": []
+          },
+          {
+            "icon": "edit",
+            "id": "describe",
+            "input_text": "Family and friends birthdays",
+            "leading": [],
+            "menu": [],
+            "ref": "birthdays",
+            "subtitle": "Family and friends birthdays",
+            "tap": "describe",
+            "title": "Edit description",
+            "trailing": []
+          },
+          {
+            "icon": "trash",
+            "id": "delete",
+            "leading": [],
+            "menu": [],
+            "ref": "birthdays",
+            "subtitle": "Kept in the journal's git history",
+            "tap": "delete",
+            "title": "Delete collection",
+            "tone": "crit",
+            "trailing": []
+          }
+        ],
+        "max_rows": 3,
+        "type": "list"
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "Birthdays"
+}

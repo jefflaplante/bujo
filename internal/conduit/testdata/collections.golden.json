@@ -1,0 +1,95 @@
+{
+  "ok": true,
+  "root": {
+    "compose": {
+      "placeholder": "New collection: a name; records: or tracker: before it for those",
+      "plugin": {
+        "args": {
+          "line": "{{input.text}}"
+        },
+        "tool": "collection_create"
+      }
+    },
+    "empty": "No collections yet",
+    "id": "bujo-collections",
+    "items": [
+      {
+        "badge": "1",
+        "detail": "**Birthdays**\n\n- records, 1 record\n- Family and friends birthdays\n\n_Its contents open in a sheet on a newer Aegis and Conduit, or ask for the collection by name._",
+        "icon": "folder",
+        "id": "birthdays",
+        "leading": [],
+        "menu": [],
+        "meta": "records",
+        "ref": "birthdays",
+        "sheet": {
+          "args": {
+            "name": "birthdays"
+          },
+          "view": "collection"
+        },
+        "subtitle": "Family and friends birthdays",
+        "title": "Birthdays",
+        "trailing": []
+      },
+      {
+        "badge": "0",
+        "detail": "**Bills & Subscriptions**\n\n- records, 0 records\n- Recurring bills, autopay status, statement dates\n\n_Its contents open in a sheet on a newer Aegis and Conduit, or ask for the collection by name._",
+        "icon": "folder",
+        "id": "bills",
+        "leading": [],
+        "menu": [],
+        "meta": "records",
+        "ref": "bills",
+        "sheet": {
+          "args": {
+            "name": "bills"
+          },
+          "view": "collection"
+        },
+        "subtitle": "Recurring bills, autopay status, statement dates",
+        "title": "Bills & Subscriptions",
+        "trailing": []
+      },
+      {
+        "badge": "1",
+        "detail": "**Home projects**\n\n- bullets, 1 open entry\n\n_Its contents open in a sheet on a newer Aegis and Conduit, or ask for the collection by name._",
+        "icon": "folder",
+        "id": "home-projects",
+        "leading": [],
+        "menu": [],
+        "meta": "bullets",
+        "ref": "home-projects",
+        "sheet": {
+          "args": {
+            "name": "home-projects"
+          },
+          "view": "collection"
+        },
+        "title": "Home projects",
+        "trailing": []
+      },
+      {
+        "badge": "1",
+        "detail": "**Walk Rex**\n\n- tracker, 1 day\n\n_Its contents open in a sheet on a newer Aegis and Conduit, or ask for the collection by name._",
+        "icon": "folder",
+        "id": "walk-rex",
+        "leading": [],
+        "menu": [],
+        "meta": "tracker",
+        "ref": "walk-rex",
+        "sheet": {
+          "args": {
+            "name": "walk-rex"
+          },
+          "view": "collection"
+        },
+        "title": "Walk Rex",
+        "trailing": []
+      }
+    ],
+    "max_rows": 50,
+    "type": "list"
+  },
+  "title": "Collections · 4"
+}

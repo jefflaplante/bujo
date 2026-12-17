@@ -1,0 +1,250 @@
+{
+  "ok": true,
+  "root": {
+    "axis": "v",
+    "children": [
+      {
+        "style": "label",
+        "type": "text",
+        "value": "Walk Rex"
+      },
+      {
+        "axis": "h",
+        "children": [
+          {
+            "action_id": "trk.walk-rex.2026-12-01",
+            "label": "1",
+            "plugin": {
+              "args": {
+                "date": "2026-12-01",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-02",
+            "label": "2",
+            "plugin": {
+              "args": {
+                "date": "2026-12-02",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-03",
+            "label": "3",
+            "plugin": {
+              "args": {
+                "date": "2026-12-03",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-04",
+            "label": "4",
+            "plugin": {
+              "args": {
+                "date": "2026-12-04",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-05",
+            "label": "5",
+            "plugin": {
+              "args": {
+                "date": "2026-12-05",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-06",
+            "label": "6",
+            "plugin": {
+              "args": {
+                "date": "2026-12-06",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-07",
+            "label": "7",
+            "plugin": {
+              "args": {
+                "date": "2026-12-07",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-08",
+            "label": "8",
+            "plugin": {
+              "args": {
+                "date": "2026-12-08",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-09",
+            "label": "9",
+            "plugin": {
+              "args": {
+                "date": "2026-12-09",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-10",
+            "label": "10",
+            "plugin": {
+              "args": {
+                "date": "2026-12-10",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-11",
+            "label": "11",
+            "plugin": {
+              "args": {
+                "date": "2026-12-11",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-12",
+            "label": "12",
+            "plugin": {
+              "args": {
+                "date": "2026-12-12",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-13",
+            "label": "13",
+            "plugin": {
+              "args": {
+                "date": "2026-12-13",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-14",
+            "label": "14",
+            "on": true,
+            "plugin": {
+              "args": {
+                "date": "2026-12-14",
+                "on": false,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "type": "action"
+          },
+          {
+            "action_id": "trk.walk-rex.2026-12-15",
+            "label": "15",
+            "plugin": {
+              "args": {
+                "date": "2026-12-15",
+                "on": true,
+                "tracker": "Walk Rex"
+              },
+              "tool": "track"
+            },
+            "style": "square",
+            "tone": "accent",
+            "type": "action"
+          }
+        ],
+        "gap": 4,
+        "type": "stack"
+      },
+      {
+        "compose": {
+          "placeholder": "New tracker",
+          "plugin": {
+            "args": {
+              "kind": "tracker",
+              "name": "{{input.text}}"
+            },
+            "tool": "collection_create"
+          }
+        },
+        "id": "bujo-trackers-new",
+        "items": [],
+        "type": "list"
+      }
+    ],
+    "gap": 8,
+    "type": "stack"
+  },
+  "title": "Trackers · last 15 days"
+}
