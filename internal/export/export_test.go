@@ -253,3 +253,25 @@ func TestTodayLinkSkipsWithNoDays(t *testing.T) {
 		t.Errorf("TODAY.md written with no day files: %v", err)
 	}
 }
+
+// A target that starts with ~ is under the home directory, not a directory
+// named ~ in the working directory.
+func TestTildeTargetIsUnderHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for in, want := range map[string]string{
+		"~":               home,
+		"~/obsidian/BuJo": filepath.Join(home, "obsidian", "BuJo"),
+		"/srv/vault":      "/srv/vault",
+		"vault":           "vault",
+		"~other/vault":    "~other/vault",
+		"":                "",
+	} {
+		if got := ExpandHome(in); got != want {
+			t.Errorf("ExpandHome(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := New(nil, "~/obsidian/BuJo").OutDir; got != filepath.Join(home, "obsidian", "BuJo") {
+		t.Errorf("New keeps %q", got)
+	}
+}

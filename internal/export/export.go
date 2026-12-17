@@ -20,9 +20,24 @@ type Exporter struct {
 	Verbose bool
 }
 
-// New creates an Exporter.
+// New creates an Exporter. A target that starts with ~ is under the home
+// directory: the config's default is "~/obsidian/BuJo", and a path that
+// arrives from the config file or a plugin call was never through a shell.
 func New(s *store.Store, outDir string) *Exporter {
-	return &Exporter{Store: s, OutDir: outDir}
+	return &Exporter{Store: s, OutDir: ExpandHome(outDir)}
+}
+
+// ExpandHome turns "~" and "~/rest" into the home directory and a path
+// under it. Anything else, "~user/rest" included, is returned as it is.
+func ExpandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	return filepath.Join(home, strings.TrimPrefix(path, "~"))
 }
 
 // ExportAll generates all markdown views: daily, weekly, monthly, yearly,

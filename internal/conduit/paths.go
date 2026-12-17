@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/jefflaplante/bujo/internal/export"
 
 	"github.com/jefflaplante/bujo/internal/pathsreport"
 )
@@ -43,13 +44,15 @@ func PathsReport(dir, source, version string) *pathsreport.Report {
 			Export string `json:"obsidian_export_path"`
 		}
 		if json.Unmarshal(data, &c) == nil && c.Export != "" {
-			e := r.Add("Markdown export", c.Export, "obsidian_export_path in config.json")
-			if !filepath.IsAbs(c.Export) {
-				abs, _ := filepath.Abs(c.Export)
+			target := export.ExpandHome(c.Export)
+			source := "obsidian_export_path in config.json"
+			if target != c.Export {
+				source += " (" + c.Export + ")"
+			}
+			e := r.Add("Markdown export", target, source)
+			if !filepath.IsAbs(target) {
+				abs, _ := filepath.Abs(target)
 				e.Note = "a relative path: from this working directory it is " + abs
-				if strings.HasPrefix(c.Export, "~") {
-					r.Warn("The export path %q starts with ~, which bujo does not expand: `bujo export` writes to a directory literally named ~ under the working directory (%s). Set an absolute path with `bujo config set`.", c.Export, abs)
-				}
 			}
 		} else {
 			r.None("Markdown export", "none set (obsidian_export_path in config.json)")
