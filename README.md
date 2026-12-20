@@ -161,6 +161,12 @@ it again changes nothing. On an up-to-date journal `bujo upgrade` also
 gives every record of a records collection the id (`_id`) that editing
 and removing one record needs.
 
+Each export maintains three shortcut symlinks in the vault root —
+`TODAY.md`, `WEEK.md`, and `MONTH.md` — pointing at the current day,
+ISO week, and month files, so Obsidian links never go stale. Existing
+regular files are never replaced, and no dangling links are created
+when a target file doesn't exist yet.
+
 ## Data Directory
 
 Default: `~/.bujo/` (override with `--dir` flag or `BUJO_DIR` env var).

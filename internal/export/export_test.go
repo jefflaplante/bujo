@@ -1,6 +1,7 @@
 package export
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,39 +105,9 @@ func TestExportAll(t *testing.T) {
 	}
 }
 
-// ─── TODAY.md link ──────────────────────────────────────────────────────────
+// ─── Shortcut symlinks ──────────────────────────────────────────────────────
 
-// exportSetup builds a journal with entries on the given dates ("" = today
-// per the store's clock) and returns the store plus a fresh export dir.
-func exportSetup(t *testing.T, now string, dates ...string) (*store.Store, string) {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "journal")
-	if _, err := store.Init(dir); err != nil {
-		t.Fatal(err)
-	}
-	s := store.New(dir)
-	n, err := time.Parse("2006-01-02", now)
-	if err != nil {
-		t.Fatalf("bad now %q: %v", now, err)
-	}
-	s.Now = func() time.Time { return n.Add(10 * time.Hour) } // 10:00 local
-	cfg, _ := s.LoadConfig()
-	cfg.Timezone = "UTC"
-	if err := s.SaveConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range dates {
-		spec := store.AddSpec{Text: "Entry from " + d}
-		if d != "" {
-			spec.Date = d
-		}
-		if _, err := s.Add(spec); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return s, filepath.Join(t.TempDir(), "vault")
-}
-
+// linkTarget returns where the symlink <vault>/<name> points.
 func linkTarget(t *testing.T, vault, name string) string {
 	t.Helper()
 	got, err := os.Readlink(filepath.Join(vault, name))
@@ -146,111 +117,281 @@ func linkTarget(t *testing.T, vault, name string) string {
 	return got
 }
 
-// A fresh export leaves TODAY.md pointing at the current day's file,
-// relatively, and the link resolves to readable content.
-func TestTodayLinkFresh(t *testing.T) {
-	s, vault := exportSetup(t, "2026-12-15", "2026-12-15", "2026-12-13")
+// shortcutSetup builds a journal pinned to 2026-12-15 10:00 UTC with an
+// entry logged today, plus a fresh export dir.
+func shortcutSetup(t *testing.T) (*store.Store, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "journal")
+	if _, err := store.Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	s := store.New(dir)
+	s.Now = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) }
+	cfg, _ := s.LoadConfig()
+	cfg.Timezone = "UTC"
+	if err := s.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(store.AddSpec{Text: "Today task"}); err != nil {
+		t.Fatal(err)
+	}
+	vault := filepath.Join(t.TempDir(), "vault")
+	if err := os.MkdirAll(vault, 0755); err != nil {
+		t.Fatal(err)
+	}
+	return s, vault
+}
+
+// shortcutTargets are the expected TODAY/WEEK/MONTH destinations for the
+// store's pinned clock.
+func shortcutTargets(t *testing.T, s *store.Store) (today, week, month string) {
+	t.Helper()
+	now := s.Clock()
+	y, w := now.ISOWeek()
+	return filepath.Join("Daily", now.Format("2006-01-02")+".md"),
+		filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w)),
+		filepath.Join("Monthly", now.Format("2006-01")+".md")
+}
+
+// TestShortcutsCreatedAfterExportAll: ExportAll leaves all three shortcut
+// links pointing at the current day/week/month files, relatively, and
+// TODAY.md resolves to today's page.
+func TestShortcutsCreatedAfterExportAll(t *testing.T) {
+	s, vault := shortcutSetup(t)
 	if err := New(s, vault).ExportAll(); err != nil {
 		t.Fatal(err)
 	}
-	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
-		t.Errorf("TODAY.md → %q, want Daily/2026-12-15.md", got)
+	todayT, weekT, monthT := shortcutTargets(t, s)
+	for name, want := range map[string]string{"TODAY.md": todayT, "WEEK.md": weekT, "MONTH.md": monthT} {
+		if got := linkTarget(t, vault, name); got != want {
+			t.Errorf("%s → %q, want %q", name, got, want)
+		}
 	}
 	data, err := os.ReadFile(filepath.Join(vault, "TODAY.md"))
 	if err != nil {
 		t.Fatalf("TODAY.md does not resolve: %v", err)
 	}
-	if !strings.Contains(string(data), "Entry from 2026-12-15") {
+	if !strings.Contains(string(data), "Today task") {
 		t.Errorf("TODAY.md resolves to the wrong page:\n%s", data)
 	}
 }
 
-// A stale link left over from yesterday is corrected.
-func TestTodayLinkStale(t *testing.T) {
-	s, vault := exportSetup(t, "2026-12-15", "2026-12-15")
-	if err := os.MkdirAll(filepath.Join(vault, "Daily"), 0755); err != nil {
+// TestShortcutsRepointStaleLinks: pre-create stale WEEK.md and MONTH.md
+// symlinks; ExportAll re-points them at the current week/month files.
+func TestShortcutsRepointStaleLinks(t *testing.T) {
+	s, vault := shortcutSetup(t)
+	if err := os.Symlink("Weekly/2026-W01.md", filepath.Join(vault, "WEEK.md")); err != nil {
 		t.Fatal(err)
 	}
-	stale := filepath.Join(vault, "TODAY.md")
-	if err := os.Symlink("Daily/2026-12-10.md", stale); err != nil {
+	if err := os.Symlink("Monthly/2026-01.md", filepath.Join(vault, "MONTH.md")); err != nil {
 		t.Fatal(err)
 	}
 	if err := New(s, vault).ExportAll(); err != nil {
 		t.Fatal(err)
 	}
-	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
-		t.Errorf("stale TODAY.md → %q, want Daily/2026-12-15.md", got)
+	_, weekT, monthT := shortcutTargets(t, s)
+	if got := linkTarget(t, vault, "WEEK.md"); got != weekT {
+		t.Errorf("WEEK.md → %q, want %q", got, weekT)
+	}
+	if got := linkTarget(t, vault, "MONTH.md"); got != monthT {
+		t.Errorf("MONTH.md → %q, want %q", got, monthT)
 	}
 }
 
-// An already-correct link is left alone: a second export must not replace
-// the file (a new inode would churn Obsidian's file watcher for nothing).
-func TestTodayLinkUntouched(t *testing.T) {
-	s, vault := exportSetup(t, "2026-12-15", "2026-12-15")
+// TestShortcutsMissingTargetLeavesStaleLink: with nothing logged this
+// month, a stale MONTH.md symlink is left untouched and no dangling
+// TODAY.md is created — with day files but none from today, TODAY.md
+// falls back to the newest day file instead.
+func TestShortcutsMissingTargetLeavesStaleLink(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "journal")
+	if _, err := store.Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	s := store.New(dir)
+	s.Now = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) }
+	cfg, _ := s.LoadConfig()
+	cfg.Timezone = "UTC"
+	if err := s.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(store.AddSpec{Text: "Old task", Date: "2026-03-28"}); err != nil {
+		t.Fatal(err)
+	}
+	vault := filepath.Join(t.TempDir(), "vault")
+	if err := os.MkdirAll(vault, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("Monthly/1999-01.md", filepath.Join(vault, "MONTH.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatalf("ExportAll should not fail on shortcut refresh: %v", err)
+	}
+	if got := linkTarget(t, vault, "MONTH.md"); got != "Monthly/1999-01.md" {
+		t.Errorf("stale MONTH.md was touched: → %q, want Monthly/1999-01.md", got)
+	}
+	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-03-28.md" {
+		t.Errorf("TODAY.md → %q, want fallback Daily/2026-03-28.md", got)
+	}
+}
+
+// TestShortcutsRegularFileUntouched: a regular file at the TODAY.md path
+// is never clobbered, and ExportAll still succeeds.
+func TestShortcutsRegularFileUntouched(t *testing.T) {
+	s, vault := shortcutSetup(t)
+	if err := os.WriteFile(filepath.Join(vault, "TODAY.md"), []byte("handmade note\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(s, vault).ExportAll(); err != nil {
+		t.Fatalf("ExportAll should not fail when a shortcut path is a regular file: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(vault, "TODAY.md"))
+	if err != nil {
+		t.Fatalf("regular TODAY.md missing: %v", err)
+	}
+	if string(data) != "handmade note\n" {
+		t.Errorf("regular file TODAY.md was clobbered: %q", string(data))
+	}
+	fi, err := os.Lstat(filepath.Join(vault, "TODAY.md"))
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Errorf("regular TODAY.md was replaced (mode %v, err %v)", fi.Mode(), err)
+	}
+}
+
+// TestShortcutsIdempotent: a second export leaves all three links with the
+// same inodes (a replaced file churns Obsidian's watcher for nothing).
+func TestShortcutsIdempotent(t *testing.T) {
+	s, vault := shortcutSetup(t)
 	ex := New(s, vault)
 	if err := ex.ExportAll(); err != nil {
 		t.Fatal(err)
 	}
-	first, err := os.Lstat(filepath.Join(vault, "TODAY.md"))
-	if err != nil {
-		t.Fatal(err)
+	names := []string{"TODAY.md", "WEEK.md", "MONTH.md"}
+	var first []os.FileInfo
+	for _, n := range names {
+		fi, err := os.Lstat(filepath.Join(vault, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first = append(first, fi)
 	}
 	if err := ex.ExportAll(); err != nil {
 		t.Fatal(err)
 	}
-	second, err := os.Lstat(filepath.Join(vault, "TODAY.md"))
+	todayT, weekT, monthT := shortcutTargets(t, s)
+	for i, n := range names {
+		fi, err := os.Lstat(filepath.Join(vault, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(first[i], fi) {
+			t.Errorf("second export replaced %s", n)
+		}
+	}
+	for name, want := range map[string]string{"TODAY.md": todayT, "WEEK.md": weekT, "MONTH.md": monthT} {
+		if got := linkTarget(t, vault, name); got != want {
+			t.Errorf("%s → %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestShortcutsInvalidTimezoneNoError: an invalid timezone string must not
+// fail the export.
+func TestShortcutsInvalidTimezoneNoError(t *testing.T) {
+	s, vault := shortcutSetup(t)
+	cfg, err := s.LoadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(first, second) {
-		t.Error("second export replaced an already-correct TODAY.md")
-	}
-	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
-		t.Errorf("TODAY.md → %q, want Daily/2026-12-15.md", got)
-	}
-}
-
-// With nothing logged today, the link falls back to the newest day file
-// that exists: TODAY.md should never dangle.
-func TestTodayLinkFallsBackToNewest(t *testing.T) {
-	s, vault := exportSetup(t, "2026-12-15", "2026-12-10", "2026-12-12")
-	if err := New(s, vault).ExportAll(); err != nil {
-		t.Fatal(err)
-	}
-	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-12.md" {
-		t.Errorf("TODAY.md → %q, want fallback Daily/2026-12-12.md", got)
-	}
-}
-
-// A plain file squatting at TODAY.md (not a symlink) is replaced.
-func TestTodayLinkReplacesRegularFile(t *testing.T) {
-	s, vault := exportSetup(t, "2026-12-15", "2026-12-15")
-	if err := os.MkdirAll(vault, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vault, "TODAY.md"), []byte("handmade"), 0644); err != nil {
+	cfg.Timezone = "Not/AZone"
+	if err := s.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
 	if err := New(s, vault).ExportAll(); err != nil {
-		t.Fatal(err)
-	}
-	if got := linkTarget(t, vault, "TODAY.md"); got != "Daily/2026-12-15.md" {
-		t.Errorf("TODAY.md → %q, want Daily/2026-12-15.md", got)
+		t.Fatalf("ExportAll with invalid timezone: %v", err)
 	}
 }
 
-// A journal with no day entries exports fine and writes no TODAY.md —
-// there is nothing to point at, and a dangling link helps nobody.
-func TestTodayLinkSkipsWithNoDays(t *testing.T) {
-	s, vault := exportSetup(t, "2026-12-15")
-	if _, err := s.SetMonth("2026-12", "Ship the journal", "", "", nil); err != nil {
-		t.Fatal(err)
+// TestShortcutsRotateAcrossBoundaries: a vault last exported on an earlier
+// day has all three links left stale. The next export, run after the clock
+// has crossed a day, ISO-week or month boundary, re-points each link at the
+// current day/week/month file. WEEK.md and MONTH.md cross only on their own
+// boundaries; TODAY.md on every one.
+func TestShortcutsRotateAcrossBoundaries(t *testing.T) {
+	// Sunday 2026-12-13 is ISO week 50; Monday 2026-12-14 starts week 51.
+	// 2027-01-01 is a Friday in ISO week 53 of 2026.
+	cases := []struct {
+		name string
+		// The clock the vault was last exported at.
+		was time.Time
+		// The clock at the next export.
+		now time.Time
+		// Which links must have moved.
+		moved map[string]bool
+	}{
+		{name: "new day, same week and month",
+			was:   time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC),
+			now:   time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC),
+			moved: map[string]bool{"TODAY.md": true}},
+		{name: "ISO week boundary",
+			was:   time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), // Sun, W50
+			now:   time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC), // Mon, W51
+			moved: map[string]bool{"TODAY.md": true, "WEEK.md": true}},
+		{name: "month boundary",
+			was:   time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC),
+			now:   time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC),
+			moved: map[string]bool{"TODAY.md": true, "MONTH.md": true}},
 	}
-	if err := New(s, vault).ExportAll(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(vault, "TODAY.md")); !os.IsNotExist(err) {
-		t.Errorf("TODAY.md written with no day files: %v", err)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, vault := shortcutSetup(t)
+			// Log an entry on every day the test will point at, so each
+			// target file exists and the missing-target safety is not
+			// what keeps a link in place.
+			for _, d := range []time.Time{tc.was, tc.now} {
+				if _, err := s.Add(store.AddSpec{Text: "Task " + d.Format("2006-01-02"), Date: d.Format("2006-01-02")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// First export at the earlier clock: leaves the links there.
+			s.Now = func() time.Time { return tc.was }
+			if err := New(s, vault).ExportAll(); err != nil {
+				t.Fatal(err)
+			}
+			stale := map[string]string{}
+			for _, n := range []string{"TODAY.md", "WEEK.md", "MONTH.md"} {
+				stale[n] = linkTarget(t, vault, n)
+			}
+
+			// Next export after the clock has moved on.
+			s.Now = func() time.Time { return tc.now }
+			if err := New(s, vault).ExportAll(); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{}
+			todayT, weekT, monthT := shortcutTargets(t, s)
+			want["TODAY.md"], want["WEEK.md"], want["MONTH.md"] = todayT, weekT, monthT
+
+			for _, n := range []string{"TODAY.md", "WEEK.md", "MONTH.md"} {
+				got := linkTarget(t, vault, n)
+				if got != want[n] {
+					t.Errorf("%s → %q, want %q (was %q)", n, got, want[n], stale[n])
+				}
+				if moved := stale[n] != got; moved != tc.moved[n] {
+					t.Errorf("%s moved = %v (was %q, now %q), want %v", n, moved, stale[n], got, tc.moved[n])
+				}
+				// The link must resolve to a real exported page.
+				if _, err := os.Stat(filepath.Join(vault, n)); err != nil {
+					t.Errorf("%s does not resolve: %v", n, err)
+				}
+				// The atomic swap leaves no temporary link behind.
+				if _, err := os.Lstat(filepath.Join(vault, n+".tmp")); !os.IsNotExist(err) {
+					t.Errorf("%s.tmp left behind (err %v)", n, err)
+				}
+			}
+		})
 	}
 }
 

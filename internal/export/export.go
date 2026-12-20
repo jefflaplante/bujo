@@ -62,8 +62,13 @@ func (e *Exporter) ExportAll() error {
 	if err := e.ExportCollections(); err != nil {
 		return fmt.Errorf("collections export: %w", err)
 	}
-	if err := e.RefreshTodayLink(); err != nil {
-		return fmt.Errorf("TODAY.md link: %w", err)
+
+	// Shortcut symlinks (TODAY/WEEK/MONTH.md) are a convenience overlay on
+	// top of the views; a refresh failure must not fail the export.
+	if err := e.refreshShortcuts(); err != nil {
+		if e.Verbose {
+			fmt.Printf("  ! shortcut refresh: %v\n", err)
+		}
 	}
 	return nil
 }
@@ -593,4 +598,115 @@ func renderRecords(records []map[string]any) string {
 	}
 	b.WriteString("\n")
 	return b.String()
+}
+
+// ─── Shortcut Symlinks ──────────────────────────────────────────────────────
+
+// shortcut describes one root-level symlink that always points at the
+// current view file.
+type shortcut struct {
+	name string // link path inside the vault root, e.g. "TODAY.md"
+	dest string // relative target, e.g. "Daily/2026-12-15.md"
+}
+
+// currentShortcuts computes the three shortcut links for the store's
+// current date, ISO week and month in the journal's timezone.
+func (e *Exporter) currentShortcuts() []shortcut {
+	now := e.Store.Clock()
+	y, w := now.ISOWeek()
+	return []shortcut{
+		{name: "TODAY.md", dest: filepath.Join("Daily", now.Format("2006-01-02")+".md")},
+		{name: "WEEK.md", dest: filepath.Join("Weekly", fmt.Sprintf("%d-W%02d.md", y, w))},
+		{name: "MONTH.md", dest: filepath.Join("Monthly", now.Format("2006-01")+".md")},
+	}
+}
+
+// refreshShortcuts maintains TODAY.md / WEEK.md / MONTH.md in the vault
+// root so they always resolve to the current day/week/month view files.
+//
+// Rules per shortcut:
+//   - already a symlink to the correct target: no-op (no watcher churn)
+//   - regular file or directory at the link path: skip — never clobber
+//     real files, not an error
+//   - target file missing: WEEK.md and MONTH.md are skipped (no dangling
+//     links, existing links left untouched); TODAY.md falls back to the
+//     newest day file that exists, and a journal with no day files at all
+//     gets no TODAY.md — the link should never dangle
+//   - otherwise (stale symlink or missing link): (re)create with a
+//     relative target so the vault stays movable, atomically
+func (e *Exporter) refreshShortcuts() error {
+	for _, sc := range e.currentShortcuts() {
+		want := sc.dest
+		if _, err := os.Stat(filepath.Join(e.OutDir, want)); err != nil {
+			if sc.name != "TODAY.md" {
+				continue // target missing: skip, never dangle
+			}
+			days, err := e.dayFiles()
+			if err != nil {
+				return err
+			}
+			if len(days) == 0 {
+				continue // nothing to point at
+			}
+			want = "Daily/" + days[len(days)-1]
+		}
+		if err := e.setShortcut(sc.name, want); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setShortcut makes <vault>/<name> a symlink to want, atomically and only
+// when the current link differs. A regular file or directory at the path
+// is left alone.
+func (e *Exporter) setShortcut(name, want string) error {
+	link := filepath.Join(e.OutDir, name)
+	if fi, err := os.Lstat(link); err == nil {
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return nil // regular file or dir: never clobber real files
+		}
+		if cur, err := os.Readlink(link); err == nil && cur == want {
+			return nil // already correct: leave the inode untouched
+		}
+	}
+	tmp := link + ".tmp"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(want, tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, link); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if e.Verbose {
+		fmt.Printf("  → %s -> %s\n", name, want)
+	}
+	return nil
+}
+
+// dayFiles lists exported day file names sorted oldest to newest — plain
+// YYYY-MM-DD stems sort chronologically.
+func (e *Exporter) dayFiles() ([]string, error) {
+	ents, err := os.ReadDir(filepath.Join(e.OutDir, "Daily"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var days []string
+	for _, ent := range ents {
+		name := ent.Name()
+		if ent.IsDir() || !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		stem := strings.TrimSuffix(name, ".md")
+		if _, err := time.Parse("2006-01-02", stem); err != nil {
+			continue // not a day file; leave it out of the fallback pool
+		}
+		days = append(days, name)
+	}
+	sort.Strings(days)
+	return days, nil
 }
