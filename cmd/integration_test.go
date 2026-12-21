@@ -156,7 +156,10 @@ func TestEveryCommand(t *testing.T) {
 	if got := data[[]entry](t, dir, "list", "--type", "task", "--status", "open"); len(got) != 2 {
 		t.Errorf("open tasks today: %d, want 2", len(got))
 	}
-	has(t, ok(t, dir, "list", "--date", "week"), "Order printer paper")
+	// Yesterday is in last week on a Monday, so the week is checked with
+	// today's entry and yesterday's on its own day.
+	has(t, ok(t, dir, "list", "--date", "yesterday"), "Order printer paper")
+	has(t, ok(t, dir, "list", "--date", "week"), "Draft the capacity plan")
 	has(t, ok(t, dir, "search", "capacity"), "Draft the capacity plan")
 	has(t, ok(t, dir, "search", "nothing like this"), "Nothing found")
 
