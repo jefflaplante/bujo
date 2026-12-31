@@ -326,7 +326,7 @@ func toolDefs() []toolDef {
 				"id":         idArg,
 				"to":         schema.String("YYYY-MM-DD (default tomorrow), or `month` or YYYY-MM for a task page"),
 				"collection": schema.String("Into this collection instead"),
-				"rewrite":    schema.String("The copy's text"),
+				"rewrite":    schema.String("New text for the copy, only once the owner gave or agreed to it"),
 			}, "id"), Arg: "id"}, toolMigrate},
 		{plugin.Tool{Name: "schedule", Effect: plugin.Write, Changes: entryViews,
 			Description: "Send an open task to the future log for a month or a day; with neither it is someday. It is marked scheduled and an open copy is written there. An entry already in the future log gets the new target.",
@@ -451,7 +451,7 @@ func toolDefs() []toolDef {
 				"dates_field": schema.String("Field holding the days (default: the only one that does)"),
 			}, "name"), Arg: "name"}, toolCollectionConvert},
 		{plugin.Tool{Name: "track", Effect: plugin.Write, Changes: []string{"trackers", "collections", "collection"},
-			Description: "Mark a tracker's day.",
+			Description: "Mark a day of a habit or other tracker (meditation, exercise): done, or not.",
 			Input: schema.Object(map[string]any{
 				"tracker": schema.String(""),
 				"date":    schema.String(dateArg),
