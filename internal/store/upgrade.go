@@ -16,7 +16,13 @@ import (
 )
 
 // Init seeds a new journal in the current layout and makes the first commit.
-func Init(dir string) ([]string, error) {
+func Init(dir string) ([]string, error) { return initJournal(dir, "~/obsidian/BuJo") }
+
+// InitPrivate is Init for a journal without an export: a household
+// member's, kept in the gateway's private directory.
+func InitPrivate(dir string) ([]string, error) { return initJournal(dir, "") }
+
+func initJournal(dir, exportPath string) ([]string, error) {
 	s := New(dir)
 	if s.IsInitialized() {
 		return nil, invalidf("bujo already initialized at %s", dir)
@@ -29,11 +35,6 @@ func Init(dir string) ([]string, error) {
 		rel string
 		v   any
 	}{
-		{"config.json", model.Config{
-			Layout: model.Layout, ObsidianExportPath: "~/obsidian/BuJo", AutoExportOnCommit: true,
-			StaleThresholdDays: 5, NagThresholdMigrations: 3, DailyLogTime: "06:00",
-			Timezone: "America/Los_Angeles",
-		}},
 		{"monthly.json", model.MonthlyFile{Months: []model.MonthlyLog{}}},
 		{"future.json", model.Page{Entries: []model.Entry{}}},
 		{"trackers.json", model.TrackersFile{Trackers: []model.Tracker{}}},
@@ -44,6 +45,16 @@ func Init(dir string) ([]string, error) {
 		}}},
 		{"collections/birthdays.json", model.Page{Name: "Birthdays", Kind: model.KindRecords, Entries: []model.Entry{}}},
 		{"collections/bills.json", model.Page{Name: "Bills & Subscriptions", Kind: model.KindRecords, Entries: []model.Entry{}}},
+		// Last: it is what makes the directory a journal (IsInitialized), so
+		// one that was interrupted is started again.
+		{"config.json", model.Config{
+			Layout: model.Layout, ObsidianExportPath: exportPath, AutoExportOnCommit: exportPath != "",
+			StaleThresholdDays: 5, NagThresholdMigrations: 3, DailyLogTime: "06:00",
+			Timezone: "America/Los_Angeles",
+		}},
+	}
+	if err := git.Init(dir); err != nil {
+		return nil, err
 	}
 	var made []string
 	for _, seed := range seeds {
@@ -55,9 +66,6 @@ func Init(dir string) ([]string, error) {
 			return nil, fmt.Errorf("writing %s: %w", seed.rel, err)
 		}
 		made = append(made, seed.rel)
-	}
-	if err := git.Init(dir); err != nil {
-		return nil, err
 	}
 	return made, git.Commit(dir, "init")
 }

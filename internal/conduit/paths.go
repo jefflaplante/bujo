@@ -13,7 +13,9 @@ import (
 // Dirs is where bujo keeps its journal: --dir, else $BUJO_DIR, else
 // ~/.bujo. It is one home: bujo never reads $CONDUIT_PLUGIN_DATA, so the
 // command line and the Conduit plugin use the same journal whenever they
-// run as the same user.
+// run as the same user. The exception is a household member's own instance
+// (protocol.InstanceMember): datadir then gives the member's private
+// directory and nothing else, so it can never be the owner's journal.
 func Dirs() datadir.Spec {
 	return datadir.Spec{Tool: "bujo", Env: "BUJO_DIR", Default: DefaultDir(), PluginData: false}
 }

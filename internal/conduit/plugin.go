@@ -9,6 +9,7 @@ import (
 
 	"github.com/jefflaplante/aegis-plugin-sdk/pathsreport"
 	"github.com/jefflaplante/aegis-plugin-sdk/plugin"
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 	"github.com/jefflaplante/aegis-plugin-sdk/schema"
 	"github.com/jefflaplante/bujo/internal/export"
 	"github.com/jefflaplante/bujo/internal/model"
@@ -32,12 +33,12 @@ func (j *Journal) Plugin() *plugin.Plugin {
 		Name:        "bujo",
 		Version:     j.Version,
 		Description: "Bullet journal: daily log, monthly log, future log, collections, trackers and the daily and monthly reflection.",
-		Guide:       guide,
+		Guide:       forPerson(guide),
 		Tools:       j.tools(),
 		Views:       j.views(),
 		Check:       j.check,
 		// The journal is locked for every call and view; paths takes no lock.
-		Open:    func() (func(), error) { return j.Store.Lock() },
+		Open:    j.open,
 		Refused: refused,
 		Paths:   func() *pathsreport.Report { return PathsReport(j.DirFlag, j.Version) },
 	}
@@ -50,10 +51,30 @@ func (j *Journal) Plugin() *plugin.Plugin {
 // old layout still loads: its tools then say "run bujo upgrade", and the
 // upgrade tool does it.
 func (j *Journal) check() error {
+	if protocol.InstanceMember() != "" {
+		return nil // open makes a member's journal
+	}
 	if !j.Store.IsInitialized() {
 		return fmt.Errorf("no bujo journal in %s: run `bujo init --dir %s`, or point BUJO_DIR at your journal", j.Store.Dir, j.Store.Dir)
 	}
 	return nil
+}
+
+// open locks the journal for one call or view. A household member's own
+// instance starts with an empty private directory and nobody to run `bujo
+// init` in it, so the journal is made here, once.
+func (j *Journal) open() (func(), error) {
+	unlock, err := j.Store.Lock()
+	if err != nil {
+		return nil, err
+	}
+	if protocol.InstanceMember() != "" && !j.Store.IsInitialized() {
+		if _, err := store.InitPrivate(j.Store.Dir); err != nil {
+			unlock()
+			return nil, err
+		}
+	}
+	return unlock, nil
 }
 
 // refused says which of the store's errors the caller can fix: those are
@@ -75,12 +96,26 @@ type toolDef struct {
 	run handler
 }
 
-// tools is every tool, each run by adapt.
+// forPerson words a text for whose journal it is: the texts say "the
+// owner", which in a household member's instance would be somebody else.
+func forPerson(text string) string {
+	if protocol.InstanceMember() == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, "the owner", "the user")
+}
+
+// tools is every tool, each run by adapt. A household member has no
+// export: it writes to a folder outside the journal.
 func (j *Journal) tools() []plugin.Tool {
 	defs := toolDefs()
 	out := make([]plugin.Tool, 0, len(defs))
 	for _, d := range defs {
+		if d.Name == "export" && protocol.InstanceMember() != "" {
+			continue
+		}
 		t := d.Tool
+		t.Description = forPerson(t.Description)
 		t.Run = j.adapt(t.Name, d.run)
 		out = append(out, t)
 	}

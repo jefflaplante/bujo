@@ -240,6 +240,10 @@ follow the journal's `timezone` setting, not the time zone Conduit runs in.
 Run `bujo init` first: on a directory without a journal `bujo conduit
 manifest` fails, so Conduit lists the plugin as not loaded with the reason
 (nothing is created, so a mistyped `BUJO_DIR` never starts an empty journal).
+The exception is a household member's own instance (the entry has
+`"private_data": true` and `"members": "own"`): it keeps a journal of its own in
+the member's private directory, made at their first use, ignores `BUJO_DIR`,
+and has no `export`.
 Each command locks the journal, so Conduit's parallel calls and your own CLI
 use are safe together.
 Tools, views, gestures, locking and the code: [docs/conduit.md](docs/conduit.md).

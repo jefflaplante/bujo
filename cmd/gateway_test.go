@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jefflaplante/aegis-plugin-sdk/plugintest"
+	"github.com/jefflaplante/aegis-plugin-sdk/protocol"
 	"github.com/jefflaplante/bujo/internal/store"
 )
 
@@ -105,4 +106,47 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// A household member's own instance: an empty private directory becomes
+// their journal at the first call, whatever else names a directory, and
+// the owner's journal is not touched.
+func TestMemberInstance(t *testing.T) {
+	bin := plugintest.Build(t, "..")
+	ownerDir := filepath.Join(t.TempDir(), "journal")
+	if _, err := store.Init(ownerDir); err != nil {
+		t.Fatal(err)
+	}
+	member := func(name string) *plugintest.Gateway {
+		return &plugintest.Gateway{Path: bin, Name: "bujo", Member: "m_" + name, DataDir: t.TempDir(), Env: map[string]string{"BUJO_DIR": ownerDir}}
+	}
+	alice, bob := member("alice"), member("bob")
+	m, err := alice.Manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m.Guide, "the owner") {
+		t.Error("the guide calls the member's journal the owner's")
+	}
+	for _, tool := range m.Tools {
+		if tool.Name == "export" {
+			t.Error("a member is offered export")
+		}
+	}
+	res, err := alice.Agent("log", map[string]any{"text": "Buy a birthday card"}, true)
+	if err != nil || !res.OK {
+		t.Fatalf("log: %+v %v", res, err)
+	}
+	for who, g := range map[string]*plugintest.Gateway{"bob": bob, "owner": {Path: bin, Name: "bujo", Env: map[string]string{"BUJO_DIR": ownerDir}}} {
+		res, err := g.Agent("list", nil, true)
+		if err != nil || !res.OK || strings.Contains(res.Content, "birthday card") {
+			t.Errorf("%s: %+v %v", who, res, err)
+		}
+	}
+	if res, err := alice.Agent("list", nil, true); err != nil || !strings.Contains(res.Content, "birthday card") {
+		t.Errorf("alice: %+v %v", res, err)
+	}
+	if res, err := alice.Call("export", map[string]any{"target": t.TempDir()}, protocol.CallContext{Origin: protocol.OriginTap, Principal: "m_alice"}); err == nil && res.OK {
+		t.Error("export ran for a member")
+	}
 }
